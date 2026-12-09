@@ -1,1 +1,62 @@
+name: Dựng và đưa lên GitHub Pages
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cài thư viện
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+      - name: Kiểm tra kiểu (TypeScript)
+        run: npm run typecheck
+
+      - name: Chạy kiểm thử đơn vị
+        if: ${{ hashFiles('tests/fixtures/mau-700-cau.xlsx') != '' }}
+        run: npm test
+
+      - name: Dựng trang (build)
+        run: npm run build
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+
+      - name: Kiểm tra nhanh kết quả dựng
+        run: |
+          test -s dist/index.html
+          grep -q "Ôn thi trắc nghiệm" dist/index.html
+          ! grep -q "sb_secret_" dist/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
