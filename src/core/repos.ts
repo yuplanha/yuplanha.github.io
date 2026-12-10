@@ -60,6 +60,7 @@ export interface BankSummary {
   version: number;
   questionCount: number;
   updatedAt: number;
+  published?: boolean;
 }
 
 export interface QuestionBankRepository {
@@ -73,6 +74,7 @@ export interface BankRow {
   file_name: string | null;
   description: string | null;
   version: number;
+  is_published?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -117,15 +119,23 @@ export function questionToRow(q: Question, remoteBankId: string, displayNo: numb
   };
 }
 
-export function rowToQuestion(r: QuestionRow, localBankId: string): Question {
+export function rowToQuestion(r: QuestionRow, localBankId: string, locked = false): Question {
   const b = r.body as Partial<Question>;
   if (!b || typeof b.text !== 'string' || !b.parsed || typeof b.type !== 'string') throw new Error('Một câu hỏi trên Supabase có cấu trúc không hợp lệ.');
+  const bq = b as Question;
+  if (locked) {
+    // đáp án đã bị máy chủ gỡ: đặt giá trị rỗng đúng kiểu để giao diện không lỗi; đáp án thật chỉ lấy khi chấm bài
+    const empty: Record<string, unknown> = { single: '', multiple: [], truefalse: {}, matching: {}, ordering: [], fill: [] };
+    if (bq.parsed.type in empty) bq.parsed = { ...bq.parsed, correct: empty[bq.parsed.type] } as Question['parsed'];
+    bq.answerRaw = ''; bq.explanation = ''; bq.citation = '';
+  }
   return {
-    ...(b as Question),
+    ...bq,
     id: `${localBankId}:${r.sort_order}`,
     bankId: localBankId,
     order: r.sort_order,
     uid: r.id,
+    ...(locked ? { locked: true } : {}),
     displayNo: r.display_no,
     stt: r.source_stt,
     topic: r.topic ?? (b.topic as string) ?? '',
@@ -140,10 +150,37 @@ export const bankToSummary = (b: BankRow, questionCount: number): BankSummary =>
   version: b.version,
   questionCount,
   updatedAt: Date.parse(b.updated_at),
+  published: !!b.is_published,
 });
+
+export interface RevealedAnswer { correct: unknown; answerRaw?: string; explanation?: string; citation?: string }
+
+/** Ghép đáp án lấy từ máy chủ vào câu hỏi (chỉ trong bộ nhớ). */
+export function applyReveal(q: Question, a: RevealedAnswer): Question {
+  const parsed = a.correct === null || a.correct === undefined ? q.parsed : ({ ...q.parsed, correct: a.correct } as Question['parsed']);
+  return { ...q, parsed, answerRaw: a.answerRaw ?? q.answerRaw, explanation: a.explanation ?? q.explanation, citation: a.citation ?? q.citation, locked: false };
+}
 
 export class RemoteBankRepository implements QuestionBankRepository {
   constructor(private cloud: Cloud) {}
+
+  /** Admin đọc bảng gốc; khách/người dùng chỉ đọc view công khai (không có đáp án). */
+  private get qt(): 'questions' | 'public_questions' {
+    return this.cloud.getState().role === 'admin' ? 'questions' : 'public_questions';
+  }
+
+  async reveal(ids: string[]): Promise<Map<string, RevealedAnswer>> {
+    const out = new Map<string, RevealedAnswer>();
+    for (let i = 0; i < ids.length; i += 300) {
+      const rows = await this.cloud.rest<{ id: string; answer: RevealedAnswer }[]>('/rpc/reveal_answers', { method: 'POST', body: JSON.stringify({ ids: ids.slice(i, i + 300) }) });
+      for (const r of rows) out.set(r.id, r.answer);
+    }
+    return out;
+  }
+
+  async setPublished(id: string, published: boolean): Promise<void> {
+    await this.cloud.rest(`/question_banks?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ is_published: published }) });
+  }
 
   async listBanks(): Promise<BankSummary[]> {
     const rows = await this.cloud.restAll<BankRow>('/question_banks?select=*&order=updated_at.desc');
@@ -158,17 +195,18 @@ export class RemoteBankRepository implements QuestionBankRepository {
   }
 
   countQuestions(bankId: string): Promise<number> {
-    return this.cloud.restCount(`/questions?bank_id=eq.${encodeURIComponent(bankId)}&select=id`);
+    return this.cloud.restCount(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=id`);
   }
 
   async remoteUids(bankId: string): Promise<Set<string>> {
-    const rows = await this.cloud.restAll<{ id: string }>(`/questions?bank_id=eq.${encodeURIComponent(bankId)}&select=id&order=sort_order.asc`);
+    const rows = await this.cloud.restAll<{ id: string }>(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=id&order=sort_order.asc`);
     return new Set(rows.map((r) => r.id));
   }
 
   async getQuestions(bankId: string, localBankId = bankId): Promise<Question[]> {
-    const rows = await this.cloud.restAll<QuestionRow>(`/questions?bank_id=eq.${encodeURIComponent(bankId)}&select=*&order=sort_order.asc`, 200);
-    return rows.map((r) => rowToQuestion(r, localBankId));
+    const rows = await this.cloud.restAll<QuestionRow>(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=*&order=sort_order.asc`, 200);
+    const locked = this.qt === 'public_questions';
+    return rows.map((r) => rowToQuestion(r, localBankId, locked));
   }
 
   async createBank(row: Omit<BankRow, 'created_at' | 'updated_at'>): Promise<void> {
@@ -179,6 +217,21 @@ export class RemoteBankRepository implements QuestionBankRepository {
   async insertQuestions(rows: QuestionRow[]): Promise<void> {
     if (!rows.length) return;
     await this.cloud.rest('/questions?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+  }
+
+  /** Dùng riêng cho Thay thế ngân hàng (Admin): ghi đè nội dung các câu có cùng mã. */
+  async upsertQuestions(rows: QuestionRow[]): Promise<void> {
+    if (!rows.length) return;
+    await this.cloud.rest('/questions?on_conflict=id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(rows) });
+  }
+
+  async deleteQuestions(bankId: string, ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    await this.cloud.rest(`/questions?bank_id=eq.${encodeURIComponent(bankId)}&id=in.(${ids.map(encodeURIComponent).join(',')})`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+  }
+
+  async deleteAllQuestions(bankId: string): Promise<void> {
+    await this.cloud.rest(`/questions?bank_id=eq.${encodeURIComponent(bankId)}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
   }
 
   async touchBank(id: string, version: number): Promise<void> {

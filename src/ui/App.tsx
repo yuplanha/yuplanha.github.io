@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BankPage } from './BankPage';
 import { Builder } from './Builder';
 import { Dashboard } from './Dashboard';
@@ -12,10 +12,12 @@ import { ImportHistory } from './ImportHistory';
 import { DrivePage } from './DrivePage';
 import { Tutorial } from './Tutorial';
 import { CloudPage } from './CloudPage';
-import { useCloud } from './cloudHook';
+import { useCloud, useSyncState, setSyncState } from './cloudHook';
+import { applyReveal, RemoteBankRepository } from '../core/repos';
+import { replaceRemote, syncFromCloud, uploadBank } from '../core/cloudSync';
 import { RemoteDriveRepository } from '../core/repos';
 import { cloud } from '../core/supabase';
-import { localDriveRepo } from '../core/db';
+import { getBankMeta, localDriveRepo, localPort } from '../core/db';
 import { ADMIN_ONLY_MSG, useRole } from './role';
 import { ResultView } from './ResultView';
 import { Runner } from './Runner';
@@ -128,7 +130,8 @@ export function App() {
   const [importFocus, setImportFocus] = useState(0);
   const { role, isAdmin, setRole, serverRole } = useRole();
   const cs = useCloud();
-  const driveRepo = useMemo(() => (cs.signedIn ? new RemoteDriveRepository(cloud) : localDriveRepo), [cs.signedIn]);
+  const sync = useSyncState();
+  const driveRepo = useMemo(() => (cs.configured ? new RemoteDriveRepository(cloud) : localDriveRepo), [cs.configured]);
   const [topicsOpen, setTopicsOpen] = useState(false);
   const [deleting, setDeleting] = useState<{ bank: BankMeta; rel: RelatedCounts } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,6 +180,45 @@ export function App() {
       .catch((e) => setDbError(String(e?.message ?? e)))
       .finally(() => setBooting(false));
   }, [refresh]);
+
+  // Supabase là nguồn chính: khi đã đăng nhập, kéo ngân hàng dùng chung về (bộ nhớ đệm). Chỉ báo "đã kết nối" khi truy vấn database thành công.
+  const syncNow = useCallback(async () => {
+    if (!cloud.getState().configured) return setSyncState({ status: 'local' });
+    setSyncState({ status: 'checking' });
+    try {
+      const r = await syncFromCloud(localPort, new RemoteBankRepository(cloud), isAdmin);
+      await refresh();
+      setDataVersion((v) => v + 1);
+      setSyncState({ status: 'ok', message: `${r.remoteBanks} ngân hàng trên cloud${r.downloaded ? `, vừa tải ${r.downloaded}` : ''}${r.updated ? `, cập nhật ${r.updated}` : ''}${r.skipped.length ? `. Bỏ qua: ${r.skipped.join('; ')}` : ''}` });
+    } catch (e) {
+      setSyncState({ status: 'error', message: String((e as Error)?.message ?? e) });
+    }
+  }, [refresh, isAdmin]);
+
+  useEffect(() => {
+    if (!booting) void syncNow();
+  }, [booting, cs.userId, syncNow]);
+
+  // Đáp án của ngân hàng công khai chỉ lấy từ máy chủ khi chấm bài; chỉ giữ trong bộ nhớ.
+  const questionsRef = useRef<Question[]>([]);
+  questionsRef.current = questions;
+  const revealQs = useCallback(async (ids: string[]): Promise<Map<string, Question>> => {
+    const want = new Set(ids);
+    const locked = questionsRef.current.filter((q) => want.has(q.id) && q.locked && q.uid);
+    const upd = new Map<string, Question>();
+    if (!locked.length) return upd;
+    const ans = await new RemoteBankRepository(cloud).reveal(locked.map((q) => q.uid!));
+    for (const q of locked) {
+      const a = ans.get(q.uid!);
+      if (a) upd.set(q.id, applyReveal(q, a));
+    }
+    setQuestions((prev) => prev.map((q) => upd.get(q.id) ?? q));
+    return upd;
+  }, []);
+  useEffect(() => {
+    if (page !== 'ket-qua' || !current || !questions.some((q) => q.locked)) return;
+    void revealQs(current.slots.map((x) => x.qid)).catch(() => {});
+  }, [page, current, questions, revealQs]);
 
   const active = banks.find((b) => b.id === activeId);
 
@@ -413,7 +455,12 @@ export function App() {
           </span>
           <div>
             <strong>Ôn thi trắc nghiệm</strong>
-            <span className="small muted">Dữ liệu lưu trên máy bạn</span>
+            <span className="small muted" data-testid="sync-status" title={sync.message}>
+              {sync.status === 'ok' ? 'Đã kết nối Supabase – Dữ liệu đồng bộ trên cloud' : sync.status === 'checking' ? 'Đang kiểm tra kết nối Supabase…' : sync.status === 'error' ? 'Không thể đồng bộ dữ liệu' : 'Đang sử dụng dữ liệu cục bộ'}
+            </span>
+            {sync.status === 'error' && (
+              <span className="small" role="alert">{sync.message} <button className="btn small" onClick={() => void syncNow()}>Thử lại</button></span>
+            )}
           </div>
         </div>
         <nav aria-label="Điều hướng chính">
@@ -430,7 +477,7 @@ export function App() {
         </nav>
         {serverRole ? (
           <div className="role-switch small" data-testid="role-badge" title="Vai trò do Supabase xác nhận">
-            {cs.signedIn ? <>{cs.email}<br />Vai trò: <strong>{isAdmin ? 'Admin' : 'Người dùng'}</strong></> : <button className="btn small" onClick={() => go('dam-may')}>Đăng nhập Supabase</button>}
+            {cs.signedIn ? <>{cs.email}<br />Vai trò: <strong>{isAdmin ? 'Admin' : 'Người dùng'}</strong></> : <>Bạn đang dùng với tư cách <strong>khách</strong>.<br /><span className="muted">Muốn lưu tiến độ và đồng bộ giữa các thiết bị?</span><br /><button className="btn small" onClick={() => go('dam-may')} data-testid="guest-login">Đăng nhập / Đăng ký</button></>}
           </div>
         ) : (
           <label className="role-switch small" title="Chưa kết nối Supabase: đây chỉ là công tắc tiện lợi trong máy, không phải bảo mật.">
@@ -534,6 +581,7 @@ export function App() {
                 key={current.id}
                 attempt={current}
                 questions={questions}
+                reveal={revealQs}
                 favorites={new Set(Object.values(progress).filter((p) => p.favorite).map((p) => p.id))}
                 onFavorite={toggleFavorite}
                 onExit={() => go('tong-quan')}
@@ -615,6 +663,24 @@ export function App() {
             await refresh(meta.id);
             setDataVersion((v) => v + 1);
             toast.show(info.message);
+            if (cs.signedIn && isAdmin) {
+              setSyncState({ status: 'checking' });
+              try {
+                const remote = new RemoteBankRepository(cloud);
+                const had = (await getBankMeta(meta.id))?.remoteId;
+                if (mode === 'replaced' && had) {
+                  const r = await replaceRemote(meta.id, localPort, remote);
+                  toast.show(`Đã thay thế trên Supabase: +${r.added}, gỡ ${r.removed}, hiện có ${r.remoteCount} câu${r.ok ? '' : ' (CHƯA KHỚP, hãy kiểm tra)'}.`);
+                } else {
+                  const r = await uploadBank(meta.id, localPort, remote);
+                  toast.show(`Đã lưu lên Supabase: gửi ${r.sent} câu, trên cloud có ${r.remoteCount}/${r.total}${r.ok ? '' : ' (CHƯA KHỚP)'}.`);
+                }
+                setSyncState({ status: 'ok', message: 'Đã ghi và đọc lại database thành công' });
+              } catch (e) {
+                setSyncState({ status: 'error', message: String((e as Error)?.message ?? e) });
+                toast.show('Đã nhập vào máy nhưng KHÔNG lưu được lên Supabase: ' + String((e as Error)?.message ?? e));
+              }
+            }
             if (page === 'tong-quan' && mode === 'created') go('ngan-hang');
           }}
         />

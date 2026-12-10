@@ -14,6 +14,7 @@ export interface LocalPort {
   getQuestions(id: string): Promise<Question[]>;
   setRemoteId(id: string, remoteId: string): Promise<void>;
   saveDownloaded(meta: BankMeta, questions: Question[]): Promise<BankMeta>;
+  overwriteCached(meta: BankMeta, questions: Question[]): Promise<void>;
 }
 
 export interface UploadReport {
@@ -33,6 +34,7 @@ export async function uploadBank(localId: string, local: LocalPort, remote: Remo
   if (!meta) throw new Error('Không tìm thấy ngân hàng trong máy.');
   const qs = await local.getQuestions(localId);
   if (!qs.length) throw new Error('Ngân hàng này không có câu hỏi.');
+  if (qs.some((q) => q.locked)) throw new Error('Bản trong máy chưa có đáp án (tải khi chưa là Admin). Không đẩy lên để tránh ghi đè mất đáp án.');
   const nums = displayNumbers(qs);
   let remoteId = meta.remoteId;
   let createdBank = false;
@@ -91,7 +93,66 @@ export async function downloadBank(remoteId: string, local: LocalPort, remote: R
     description: row.description ?? undefined,
     version: row.version,
     remoteId,
+    ...(qs.some((q) => q.locked) ? { locked: true } : {}),
   };
   const meta = await local.saveDownloaded(recomputeMeta(base, qs), qs);
   return { meta, total: qs.length };
+}
+
+export interface SyncReport {
+  remoteBanks: number;
+  downloaded: number;
+  updated: number;
+  upToDate: number;
+  skipped: string[];
+}
+
+/**
+ * Supabase là nguồn chính: kéo ngân hàng dùng chung về máy (bộ nhớ đệm).
+ * Chỉ ghi vào ngân hàng ĐÃ liên kết với cloud; ngân hàng chỉ có trong máy không bao giờ bị đụng tới.
+ * Không ghi đè khi bản cloud ít câu hơn bản trong máy (có thể mới tải lên dở dang).
+ */
+export async function syncFromCloud(local: LocalPort, remote: RemoteBankRepository, isAdmin = false): Promise<SyncReport> {
+  const list = await remote.listBanks(); // truy vấn thật; lỗi sẽ ném ra
+  const rep: SyncReport = { remoteBanks: list.length, downloaded: 0, updated: 0, upToDate: 0, skipped: [] };
+  for (const rb of list) {
+    const mine = (await local.listBanks()).find((b) => b.remoteId === rb.id);
+    if (!rb.questionCount) { rep.skipped.push(`${rb.name} (chưa có câu hỏi)`); continue; }
+    if (!mine) { await downloadBank(rb.id, local, remote); rep.downloaded++; continue; }
+    const needFull = isAdmin && mine.locked;
+    if (!needFull && mine.questionCount === rb.questionCount && (mine.version ?? 1) === rb.version) { rep.upToDate++; continue; }
+    if (!needFull && rb.questionCount < mine.questionCount) { rep.skipped.push(`${rb.name} (cloud ít câu hơn máy này)`); continue; }
+    const qs = await remote.getQuestions(rb.id, mine.id);
+    const { locked: _l, ...rest } = mine;
+    void _l;
+    await local.overwriteCached({ ...recomputeMeta(rest, qs), version: rb.version, name: rb.name, updatedAt: Date.now(), ...(qs.some((q) => q.locked) ? { locked: true } : {}) }, qs);
+    rep.updated++;
+  }
+  return rep;
+}
+
+export interface ReplaceRemoteReport { added: number; removed: number; remoteCount: number; ok: boolean }
+
+/** Admin thay thế ngân hàng trên cloud theo bản trong máy: thêm/cập nhật câu mới, gỡ câu không còn trong file. */
+export async function replaceRemote(localId: string, local: LocalPort, remote: RemoteBankRepository): Promise<ReplaceRemoteReport> {
+  const meta = await local.getMeta(localId);
+  if (!meta?.remoteId) throw new Error('Ngân hàng này chưa liên kết với Supabase.');
+  const remoteId = meta.remoteId;
+  const qs = await local.getQuestions(localId);
+  if (!qs.length) throw new Error('Ngân hàng trong máy không có câu hỏi, dừng để tránh xóa nhầm cloud.');
+  if (qs.some((q) => q.locked)) throw new Error('Bản trong máy chưa có đáp án, không thể thay thế cloud.');
+  const nums = displayNumbers(qs);
+  const rows = qs.map((q, i) => questionToRow(q, remoteId, nums[i]));
+  const keep = new Set(rows.map((r) => r.id));
+  const have = await remote.remoteUids(remoteId);
+  const stale = [...have].filter((id) => !keep.has(id));
+  // Thay thế = xóa câu cũ của ngân hàng rồi ghi bộ mới (tránh vướng ràng buộc trùng thứ tự). Bản đầy đủ vẫn còn trong máy Admin;
+  // nếu gián đoạn giữa chừng, chỉ cần chạy lại.
+  await remote.deleteAllQuestions(remoteId);
+  for (let i = 0; i < rows.length; i += BATCH) await remote.insertQuestions(rows.slice(i, i + BATCH));
+  const version = meta.version ?? 1;
+  await remote.touchBank(remoteId, version);
+  const remoteCount = await remote.countQuestions(remoteId);
+  await remote.logImport({ id: uuid(), bank_id: remoteId, mode: 'replace', file_name: meta.fileName, total: qs.length, added: rows.filter((r) => !have.has(r.id)).length, version_after: version, note: `Thay thế: gỡ ${stale.length} câu không còn trong file` }).catch(() => {});
+  return { added: rows.filter((r) => !have.has(r.id)).length, removed: stale.length, remoteCount, ok: remoteCount === qs.length };
 }

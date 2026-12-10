@@ -1,5 +1,7 @@
 import { Bars, Badge, Empty, TypeBars } from './common';
 import { Icon } from './icons';
+import { useCloud, useSyncState } from './cloudHook';
+import { useState } from 'react';
 import { UploadZone } from './UploadZone';
 import { QuickGuide } from './Tutorial';
 import { BankMeta } from '../core/types';
@@ -36,6 +38,10 @@ export function Dashboard({
   onOpenAttempt: (a: Attempt) => void;
   onDiscard: (a: Attempt) => void;
 }) {
+  const cs = useCloud();
+  const sync = useSyncState();
+  const [guestOk, setGuestOk] = useState(false);
+  const topicCount = new Set(banks.flatMap((b) => b.topics.map((t) => t.name))).size;
   const total = banks.reduce((a, b) => a + b.questionCount, 0);
   const plist = Object.values(progress);
   const done = plist.filter((p) => !isUnseen(p)).length;
@@ -49,6 +55,33 @@ export function Dashboard({
   const recent = attempts.filter((a) => a.status === 'submitted').slice(0, 5);
   return (
     <div className="page">
+      {cs.configured && (
+        <section className="panel" data-testid="welcome">
+          <h1>Chào mừng đến với Study Hub!</h1>
+          <p className="muted lead">Ngân hàng câu hỏi đã sẵn sàng. Bạn có thể bắt đầu ôn tập ngay mà không cần đăng nhập.</p>
+          <p data-testid="welcome-stats"><strong>{total}</strong> câu hỏi công khai · <strong>{topicCount}</strong> chủ đề</p>
+          <div className="row-end" style={{ justifyContent: 'flex-start', gap: 8 }}>
+            <button className="btn primary" onClick={onQuick} disabled={!ready} data-testid="welcome-practice">Bắt đầu luyện tập</button>
+            <button className="btn" onClick={onNewExam} disabled={!ready} data-testid="welcome-exam">Tạo đề thi</button>
+          </div>
+          <p className="small" data-testid="welcome-status">
+            {sync.status === 'ok' ? 'Đã kết nối Supabase – Dữ liệu đồng bộ trên cloud' : sync.status === 'checking' ? 'Đang kiểm tra kết nối…' : sync.status === 'error' ? 'Không thể đồng bộ dữ liệu: ' + sync.message : 'Đang sử dụng dữ liệu cục bộ'}
+          </p>
+          {!cs.signedIn && !guestOk && (
+            <div className="callout" data-testid="login-nudge">
+              <div>
+                <strong>Bạn muốn lưu tiến độ học tập và đồng bộ giữa các thiết bị?</strong>
+                <div className="row-end" style={{ justifyContent: 'flex-start', gap: 8, marginTop: 6 }}>
+                  <button className="btn small primary" onClick={() => onGo('dam-may')}>Đăng nhập</button>
+                  <button className="btn small" onClick={() => onGo('dam-may')}>Đăng ký</button>
+                  <button className="btn small" onClick={() => setGuestOk(true)}>Không cần tài khoản? Tiếp tục với tư cách khách.</button>
+                </div>
+                <p className="muted small">Tiến độ của khách chỉ lưu tạm trên thiết bị này, chưa đồng bộ giữa các thiết bị.</p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
       <section className="hero">
         <div>
           <p className="eyebrow">Tổng quan</p>

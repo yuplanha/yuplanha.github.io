@@ -552,7 +552,17 @@ export async function saveDownloadedBank(meta: BankMeta, questions: Question[]):
   return meta;
 }
 
+/** Làm mới bộ nhớ đệm của ngân hàng đã liên kết cloud: thay câu hỏi, giữ nguyên mã ngân hàng, tiến độ và bài làm. */
+export async function overwriteCachedBank(meta: BankMeta, questions: Question[]): Promise<void> {
+  await runTx(['banks', 'questions'], async (tx) => {
+    await deleteByBank(tx, ['questions'], meta.id);
+    tx.objectStore('banks').put(meta);
+    for (const q of questions) tx.objectStore('questions').put(q);
+  });
+}
+
 export const localPort: LocalPort = {
+  overwriteCached: overwriteCachedBank,
   getMeta: getBankMeta,
   listBanks,
   getQuestions,

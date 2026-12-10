@@ -30,3 +30,7 @@
 3. Đặt URL và anon key làm biến cấu hình lúc build (anon key được phép công khai vì RLS bảo vệ; Service Role Key thì tuyệt đối không).
 4. Sao lưu dữ liệu cục bộ hiện có bằng trang "Quản lý dữ liệu" trước khi chuyển; nhập lại vào Supabase bằng chức năng nhập của Admin.
 5. Chạy lại toàn bộ bước kiểm tra RLS ở trên trên môi trường thật.
+
+
+## Thứ tự file SQL
+1. 20261209000000_quiz_core.sql  2. 20261209010000_hardening.sql  3. 20261210000000_grants.sql  4. **20261211000000_public_access.sql** (công khai cho khách + ẩn đáp án). Mỗi file chạy một lần, chạy lại không hại.

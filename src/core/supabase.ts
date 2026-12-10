@@ -103,6 +103,7 @@ function viMessage(status: number, body: unknown, fallback: string): string {
   if (/user already registered/i.test(msg)) return 'Email này đã được đăng ký. Hãy chuyển sang Đăng nhập.';
   if (/password should be at least/i.test(msg)) return 'Mật khẩu quá ngắn (tối thiểu 6 ký tự).';
   if (/rate limit|too many/i.test(msg)) return 'Thao tác quá nhanh, hãy đợi một lát rồi thử lại.';
+  if (/permission denied for (table|schema|relation)/i.test(msg)) return 'Supabase chưa cấp quyền truy cập bảng này cho tài khoản đăng nhập (thiếu lệnh GRANT). Hãy chạy file 20261210000000_grants.sql trong SQL Editor.';
   if (status === 401) return 'Phiên đăng nhập hết hạn hoặc không hợp lệ. Hãy đăng nhập lại.';
   if (status === 403 || /row-level security|permission denied|42501/i.test(msg + String(b.code ?? ''))) return 'Bạn không có quyền thực hiện thao tác này (chỉ Admin).';
   if (status === 404 && /relation|table|schema cache/i.test(msg)) return 'Chưa có bảng dữ liệu trên Supabase. Hãy chạy file migration SQL theo hướng dẫn.';
@@ -297,6 +298,13 @@ export class Cloud {
     this.roleError = '';
     this.emit();
     await this.loadRole();
+  }
+
+  /** Gửi email đặt lại mật khẩu. */
+  async recover(email: string): Promise<void> {
+    const res = await this.raw('/auth/v1/recover', { method: 'POST', auth: false, body: JSON.stringify({ email: email.trim() }) });
+    const body = await this.json(res);
+    if (!res.ok) throw new CloudError(viMessage(res.status, body, 'Không gửi được email đặt lại mật khẩu'), res.status);
   }
 
   /** Trả về 'signed-in' hoặc 'confirm-email' (Supabase yêu cầu xác nhận email trước). */

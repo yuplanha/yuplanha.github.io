@@ -92,6 +92,8 @@ export interface Question extends ParsedQuestion {
   bankId: string;
   /** Mã định danh nội bộ duy nhất (UUID), độc lập với STT trong file Excel */
   uid?: string;
+  /** true: bản công khai chưa có đáp án (đáp án chỉ lấy từ máy chủ khi chấm bài) */
+  locked?: boolean;
   /** Số thứ tự hiển thị liên tục trong ngân hàng (câu bổ sung sau: 701, 702...). Thiếu thì dùng STT gốc. */
   displayNo?: number;
   /** Nguồn gốc: file và lần nhập đã đưa câu này vào ngân hàng. `stt` giữ nguyên STT gốc trong file đó. */
@@ -189,4 +191,6 @@ export interface BankMeta {
   version?: number;
   /** Mã ngân hàng tương ứng trên Supabase (có khi đã đẩy lên hoặc tải về) */
   remoteId?: string;
+  /** bộ nhớ đệm chỉ có bản không đáp án (khách/người dùng) */
+  locked?: boolean;
 }

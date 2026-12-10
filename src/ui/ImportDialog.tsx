@@ -221,7 +221,7 @@ export function ImportDialog({ file, banks, initial, onClose, onDone }: Props) {
   if (stage.kind === 'reading') {
     return (
       <Dialog title="Đang đọc file…" onClose={onClose}>
-        <p className="muted">Đang đọc "{file.name}". Việc này diễn ra hoàn toàn trên máy của bạn, file không được tải lên máy chủ.</p>
+        <p className="muted">Đang đọc "{file.name}". File được đọc ngay trên trình duyệt; sau khi xác nhận, Admin đang đăng nhập sẽ được lưu lên Supabase (dùng chung cho mọi thiết bị).</p>
         <div className="spinner" role="progressbar" aria-label="Đang đọc file" />
       </Dialog>
     );

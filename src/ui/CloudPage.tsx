@@ -196,7 +196,11 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
               <div className="row-end" style={{ justifyContent: 'flex-start', marginTop: 8 }}>
                 <button className="btn primary" disabled={busy === 'auth' || !email || !pw} onClick={() => auth('in')} data-testid="cloud-login">Đăng nhập</button>
                 <button className="btn" disabled={busy === 'auth' || !email || !pw} onClick={() => auth('up')} data-testid="cloud-signup">Đăng ký tài khoản mới</button>
+                <button className="btn" disabled={busy === 'auth' || !email} data-testid="cloud-recover" onClick={() => run('auth', async () => {
+                  try { await cloud.recover(email); setAuthMsg({ tone: 'good', text: 'Đã gửi email đặt lại mật khẩu (nếu địa chỉ này có tài khoản).' }); } catch (e) { setAuthMsg({ tone: 'bad', text: (e as Error).message }); }
+                })}>Quên mật khẩu</button>
               </div>
+              <p className="muted small">Không cần tài khoản? Bạn vẫn học bình thường với tư cách khách. Đăng nhập để lưu lịch sử thi, câu yêu thích và đồng bộ giữa các thiết bị.</p>
             </>
           )}
           {authMsg && <p className={`callout ${authMsg.tone} small`} data-testid="auth-msg">{authMsg.text}</p>}
@@ -265,6 +269,8 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
               {remote.map((r) => (
                 <li key={r.id}>
                   <span style={{ flex: 1 }}>{r.name}<span className="muted small" style={{ display: 'block' }}>{r.questionCount} câu · phiên bản {r.version}</span></span>
+                  <Badge tone={r.published ? 'good' : 'warn'}>{r.published ? 'Công khai' : 'Đang ẩn'}</Badge>
+                  {isAdmin && <button className="btn small" disabled={!!busy} data-testid="toggle-publish" onClick={() => run('pub-' + r.id, async () => { await new RemoteBankRepository(cloud).setPublished(r.id, !r.published); setRemote(await new RemoteBankRepository(cloud).listBanks()); toast(r.published ? 'Đã ẩn ngân hàng khỏi khách.' : 'Đã công khai: khách mở web là thấy.'); })}>{r.published ? 'Ẩn' : 'Công khai'}</button>}
                   {linked(r.id) ? <Badge tone="good">Đã có trong máy</Badge> : <button className="btn small primary" disabled={!!busy} onClick={() => pull(r)} data-testid="pull-bank">Tải về máy</button>}
                 </li>
               ))}

@@ -11,6 +11,7 @@ import { Question, TYPE_LABELS } from '../core/types';
 export function Runner({
   attempt,
   questions,
+  reveal,
   favorites,
   onFavorite,
   onExit,
@@ -18,6 +19,8 @@ export function Runner({
 }: {
   attempt: Attempt;
   questions: Question[];
+  /** lấy đáp án từ máy chủ cho các câu công khai (chỉ khi chấm bài); trả về các câu đã có đáp án */
+  reveal?: (ids: string[]) => Promise<Map<string, Question>>;
   favorites: Set<string>;
   onFavorite: (q: Question) => void;
   onExit: () => void;
@@ -28,6 +31,7 @@ export function Runner({
   const [now, setNow] = useState(Date.now());
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [revealErr, setRevealErr] = useState('');
   const latest = useRef(a);
   const submitting = useRef(false);
   latest.current = a;
@@ -60,15 +64,27 @@ export function Runner({
       if (submitting.current) return;
       submitting.current = true;
       setBusy(true);
+      let map = qmap;
+      if (reveal) {
+        try {
+          const got = await reveal(latest.current.slots.map((x) => x.qid));
+          map = new Map([...qmap, ...got]);
+        } catch (e) {
+          submitting.current = false;
+          setBusy(false);
+          setRevealErr('Không lấy được đáp án để chấm bài (kiểm tra kết nối mạng): ' + String((e as Error)?.message ?? e));
+          return;
+        }
+      }
       const cur = latest.current;
       const done: Attempt = { ...cur, status: 'submitted', finishedAt: Date.now(), autoSubmitted: auto };
-      done.summary = summarize(done, qmap);
+      done.summary = summarize(done, map);
       await saveAttempt(done);
       const prog = await getProgressMap(done.bankId);
-      await putProgress(progressAfterSubmit(done, qmap, prog));
+      await putProgress(progressAfterSubmit(done, map, prog));
       onSubmitted(done);
     },
-    [qmap, onSubmitted],
+    [qmap, onSubmitted, reveal],
   );
 
   useEffect(() => {
@@ -88,7 +104,17 @@ export function Runner({
 
   const setAnswer = (v: AnswerValue) => setA((p) => ({ ...p, answers: p.answers.map((x, i) => (i === idx ? v : x)) }));
   const toggleFlag = () => setA((p) => ({ ...p, flags: p.flags.includes(idx) ? p.flags.filter((x) => x !== idx) : [...p.flags, idx] }));
-  const check = () => setA((p) => (p.checked.includes(idx) ? p : { ...p, checked: [...p.checked, idx] }));
+  const check = async () => {
+    if (reveal && q) {
+      try {
+        await reveal([q.id]);
+        setRevealErr('');
+      } catch (e) {
+        return setRevealErr('Không lấy được đáp án (kiểm tra kết nối mạng): ' + String((e as Error)?.message ?? e));
+      }
+    }
+    setA((p) => (p.checked.includes(idx) ? p : { ...p, checked: [...p.checked, idx] }));
+  };
   const go = (i: number) => setIdx(Math.max(0, Math.min(total - 1, i)));
 
   if (!q) {
@@ -187,6 +213,7 @@ export function Runner({
           <p className="qtext pre" data-testid="qtext">
             {q.text}
           </p>
+          {revealErr && <div className="callout bad" role="alert">{revealErr}</div>}
           <AnswerInput key={a.id + ':' + idx} q={q} slot={slot} value={a.answers[idx]} onChange={setAnswer} state={practiceFeedback && checked ? 'review' : 'edit'} />
 
           {practiceFeedback && !checked && (
