@@ -229,7 +229,10 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     if (method === 'PATCH' || method === 'DELETE') {
       const rows = filterRows(tbl, url.searchParams);
       if (method === 'PATCH') for (const r of rows) Object.assign(r, body);
-      else for (const r of rows) tbl.splice(tbl.indexOf(r), 1);
+      else for (const r of rows) {
+        tbl.splice(tbl.indexOf(r), 1);
+        if (target === 'question_banks') tables.questions = tables.questions.filter((q) => q.bank_id !== r.id);
+      }
       return finish(prefer.includes('return=representation') ? json(200, rows) : json(204, undefined));
     }
     return finish(err(405, '405', 'method'));

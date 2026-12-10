@@ -91,7 +91,7 @@ await step('sai mật khẩu báo rõ; người dùng thường đăng nhập: v
   assert.match(await page.locator('[data-testid=auth-msg]').innerText(), /Sai email hoặc mật khẩu/);
   await login(page, 'user@x.vn', 'matkhau2');
   await page.waitForSelector('[data-testid=cloud-signout]');
-  assert.equal((await page.locator('[data-testid=cloud-role]').innerText()).trim(), 'Người dùng');
+  await page.waitForFunction(() => document.querySelector('[data-testid=cloud-role]')?.textContent?.trim() === 'Người dùng');
   assert.match(await page.locator('[data-testid=role-badge]').innerText(), /Người dùng/);
   assert.match(await page.locator('[data-testid=push-panel]').innerText(), /Chỉ Admin/);
   await page.click('[data-testid=cloud-diag]');
@@ -107,7 +107,7 @@ await step('đăng xuất rồi đăng nhập Admin: máy chủ xác nhận Admi
   assert.match(await page.locator('[data-testid=role-badge]').innerText(), /Đăng nhập \/ Đăng ký/);
   await login(page, 'admin@x.vn', 'matkhau1');
   await page.waitForSelector('[data-testid=cloud-signout]');
-  assert.equal((await page.locator('[data-testid=cloud-role]').innerText()).trim(), 'Admin');
+  await page.waitForFunction(() => document.querySelector('[data-testid=cloud-role]')?.textContent?.trim() === 'Admin');
   await page.click('[data-testid=cloud-diag]');
   await page.waitForSelector('[data-testid=diag-list]');
   assert.match(await page.locator('[data-testid=diag-list]').innerText(), /Đúng: bạn là Admin/);
@@ -238,6 +238,7 @@ await step('khách gửi tài liệu (không đăng nhập): link sai bị chặ
   const g = G.page;
   await g.click('[data-nav=tai-lieu]');
   await g.waitForSelector('[data-testid=share-open]');
+  await g.waitForSelector('[data-testid=drive-card]');
   assert.equal(await g.locator('[data-testid=drive-card]').count(), 1);
   await g.click('[data-testid=share-open]');
   await g.fill('#sh-title', 'Đề cương Giải phẫu');
@@ -256,7 +257,6 @@ await step('khách gửi tài liệu (không đăng nhập): link sai bị chặ
   assert.equal(await g.locator('[data-testid=drive-card]').count(), 1, 'chưa duyệt thì chưa công khai');
   assert.equal(await g.locator('[data-nav=duyet-tai-lieu]').count(), 0, 'khách không có trang duyệt');
 });
-await G.ctx.close();
 const A2 = await newCtx();
 await A2.ctx.addInitScript(([u, k]) => { try { localStorage.setItem('cloudConfig', JSON.stringify({ url: u, key: k })); } catch { /* bỏ qua */ } }, [PROJECT, KEY]);
 await A2.page.goto(URL);
@@ -272,7 +272,40 @@ await step('Admin thấy trang duyệt, duyệt tài liệu → xuất hiện tr
   assert.equal(fake.tables.drive_submissions[0].status, 'approved');
   assert.equal(fake.tables.drive_resources.filter((r: any) => r.is_published).length, 2);
 });
+await step('Admin xóa ngân hàng: biến mất khỏi Supabase, tải lại nhiều lần không sống lại; trình duyệt khách chỉ còn ngân hàng còn lại', async () => {
+  const a = A2.page;
+  // thêm ngân hàng thứ hai trực tiếp trên cloud (công khai) để có A và B
+  const rb = fake.tables.question_banks[0];
+  const bId = 'bbbbbbbb-0000-4000-8000-000000000001';
+  fake.tables.question_banks.push({ ...rb, id: bId, name: 'Ngân hàng B', is_published: true });
+  fake.tables.questions.push(...fake.tables.questions.slice(0, 5).map((q: any, i: number) => ({ ...q, id: `bbbbbbbb-0000-4000-8000-0000000001${i}0`, bank_id: bId })));
+  // Chromium bản thử nghiệm đôi khi mất localStorage của file:// khi tải lại; trên https thật không gặp. Khôi phục phiên để kiểm tra đúng điều cần kiểm tra (bộ nhớ đệm ngân hàng).
+  const sess = await a.evaluate(() => localStorage.getItem('cloudSession'));
+  await A2.ctx.addInitScript((v) => { try { if (v && !localStorage.getItem('cloudSession')) localStorage.setItem('cloudSession', v); } catch { /* bỏ qua */ } }, sess);
+  await a.reload();
+  await a.waitForFunction(() => /Đã kết nối Supabase/.test(document.querySelector('[data-testid=sync-status]')?.textContent ?? ''), null, { timeout: 30000 });
+  await a.waitForFunction(() => /Admin/.test(document.querySelector('[data-testid=role-badge]')?.textContent ?? ''));
+  await a.click('[data-nav=ngan-hang]');
+  await a.waitForSelector('#bank-select');
+  const aId = rb.id;
+  await a.selectOption('#bank-select', { label: (await a.locator('#bank-select option').allInnerTexts()).find((t) => !/Ngân hàng B/.test(t))! });
+  await a.click('[data-testid=open-delete]');
+  await a.waitForSelector('#confirm-title');
+  assert.match(await a.locator('[role=dialog]').innerText(), /XÓA VĨNH VIỄN khỏi Supabase/);
+  await a.click('[data-testid=confirm-ok]');
+  await a.waitForFunction(() => /Đã xóa/.test(document.querySelector('[data-testid=toast]')?.textContent ?? ''));
+  assert.equal(fake.tables.question_banks.some((b: any) => b.id === aId), false);
+  assert.equal(fake.tables.questions.some((q: any) => q.bank_id === aId), false);
+  for (let i = 0; i < 3; i++) {
+    await a.reload();
+    await a.waitForFunction(() => /Đã kết nối Supabase/.test(document.querySelector('[data-testid=sync-status]')?.textContent ?? ''), null, { timeout: 30000 });
+    const names = await a.evaluate(async () => (await (window as any).__quizDb.listBanks()).map((b: any) => b.name));
+    assert.deepEqual(names, ['Ngân hàng B']);
+  }
+  assert.equal(fake.tables.questions.filter((q: any) => q.bank_id === bId).length, 5);
+});
 await A2.ctx.close();
+await G.ctx.close();
 
 await browser.close();
 assert.deepEqual(secretSeen, [], 'có yêu cầu dùng khóa không phải publishable: ' + secretSeen.join(','));

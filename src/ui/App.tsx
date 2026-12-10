@@ -222,6 +222,7 @@ export function App() {
   }, [page, current, questions, revealQs]);
 
   const active = banks.find((b) => b.id === activeId);
+  const bankHasCloud = !!deleting && !!banks.find((b) => b.id === deleting.bank.id)?.remoteId && cs.configured;
 
   const loadQuestions = useCallback(async (id: string | null) => {
     if (!id) {
@@ -734,18 +735,26 @@ export function App() {
           onConfirm={async () => {
             setBusy(true);
             try {
+              // Supabase là nguồn chính: xóa trên cloud TRƯỚC (theo UUID), thành công mới xóa bản trong máy.
+              const rid = (await getBankMeta(deleting.bank.id))?.remoteId;
+              if (cs.configured && rid) {
+                if (!(cs.signedIn && isAdmin)) throw new Error(ADMIN_ONLY_MSG);
+                await new RemoteBankRepository(cloud).deleteBank(rid);
+              }
               await deleteBank(deleting.bank.id);
               if (current?.bankId === deleting.bank.id) setCurrentAttempt(null);
               await refresh();
               toast.show(`Đã xóa ngân hàng "${deleting.bank.name}".`);
               setDeleting(null);
+            } catch (e) {
+              toast.show('Không xóa được: ' + String((e as Error)?.message ?? e));
             } finally {
               setBusy(false);
             }
           }}
         >
           <p>
-            Ngân hàng <strong>{deleting.bank.name}</strong> với {deleting.bank.questionCount} câu hỏi sẽ bị xóa khỏi trình duyệt này.
+            Ngân hàng <strong>{deleting.bank.name}</strong> với {deleting.bank.questionCount} câu hỏi sẽ bị xóa khỏi trình duyệt này{bankHasCloud ? ' và XÓA VĨNH VIỄN khỏi Supabase, mọi người dùng sẽ không còn thấy ngân hàng này' : ''}.
           </p>
           <p>
             Dữ liệu liên quan cũng bị xóa: <strong>{deleting.rel.attempts}</strong> lượt làm bài, <strong>{deleting.rel.progress}</strong> bản ghi đúng/sai/yêu thích. Không thể hoàn tác. File Excel gốc của bạn không bị ảnh hưởng.

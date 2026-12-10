@@ -178,6 +178,12 @@ export class RemoteBankRepository implements QuestionBankRepository {
     return out;
   }
 
+  /** Xóa ngân hàng theo UUID (câu hỏi xóa theo nhờ khóa ngoại ON DELETE CASCADE). Báo lỗi nếu máy chủ không xóa dòng nào (thiếu quyền). */
+  async deleteBank(id: string): Promise<void> {
+    const rows = await this.cloud.rest<{ id: string }[]>(`/question_banks?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Prefer: 'return=representation' } });
+    if (!rows.length) throw new Error('Supabase không xóa ngân hàng này (không tìm thấy hoặc bạn không có quyền Admin).');
+  }
+
   async setPublished(id: string, published: boolean): Promise<void> {
     await this.cloud.rest(`/question_banks?id=eq.${encodeURIComponent(id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ is_published: published }) });
   }

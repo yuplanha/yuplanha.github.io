@@ -15,6 +15,7 @@ export interface LocalPort {
   setRemoteId(id: string, remoteId: string): Promise<void>;
   saveDownloaded(meta: BankMeta, questions: Question[]): Promise<BankMeta>;
   overwriteCached(meta: BankMeta, questions: Question[]): Promise<void>;
+  deleteBank(id: string): Promise<void>;
 }
 
 export interface UploadReport {
@@ -105,6 +106,7 @@ export interface SyncReport {
   updated: number;
   upToDate: number;
   skipped: string[];
+  removed: string[];
 }
 
 /**
@@ -112,9 +114,25 @@ export interface SyncReport {
  * Chỉ ghi vào ngân hàng ĐÃ liên kết với cloud; ngân hàng chỉ có trong máy không bao giờ bị đụng tới.
  * Không ghi đè khi bản cloud ít câu hơn bản trong máy (có thể mới tải lên dở dang).
  */
-export async function syncFromCloud(local: LocalPort, remote: RemoteBankRepository, isAdmin = false): Promise<SyncReport> {
+let syncChain: Promise<unknown> = Promise.resolve();
+/** Các lần đồng bộ chạy lần lượt, không chồng nhau (tránh tải trùng một ngân hàng hai lần). */
+export function syncFromCloud(local: LocalPort, remote: RemoteBankRepository, isAdmin = false): Promise<SyncReport> {
+  const run = syncChain.then(() => doSync(local, remote, isAdmin));
+  syncChain = run.catch(() => undefined);
+  return run;
+}
+
+async function doSync(local: LocalPort, remote: RemoteBankRepository, isAdmin: boolean): Promise<SyncReport> {
   const list = await remote.listBanks(); // truy vấn thật; lỗi sẽ ném ra
-  const rep: SyncReport = { remoteBanks: list.length, downloaded: 0, updated: 0, upToDate: 0, skipped: [] };
+  const rep: SyncReport = { remoteBanks: list.length, downloaded: 0, updated: 0, upToDate: 0, skipped: [], removed: [] };
+  // Bộ nhớ đệm không được làm sống lại ngân hàng đã bị xóa/ẩn trên cloud: bản trong máy đã liên kết mà cloud không còn thì gỡ.
+  const alive = new Set(list.map((b) => b.id));
+  for (const b of await local.listBanks()) {
+    if (b.remoteId && !alive.has(b.remoteId)) {
+      await local.deleteBank(b.id);
+      rep.removed.push(b.name);
+    }
+  }
   for (const rb of list) {
     const mine = (await local.listBanks()).find((b) => b.remoteId === rb.id);
     if (!rb.questionCount) { rep.skipped.push(`${rb.name} (chưa có câu hỏi)`); continue; }

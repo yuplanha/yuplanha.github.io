@@ -563,6 +563,7 @@ export async function overwriteCachedBank(meta: BankMeta, questions: Question[])
 
 export const localPort: LocalPort = {
   overwriteCached: overwriteCachedBank,
+  deleteBank,
   getMeta: getBankMeta,
   listBanks,
   getQuestions,

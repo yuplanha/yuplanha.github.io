@@ -42,6 +42,7 @@ function port(initial: { meta: BankMeta; qs: Question[] }[] = []): LocalPort & {
     setRemoteId: async (id, r) => void (banks.get(id)!.meta = { ...banks.get(id)!.meta, remoteId: r }),
     saveDownloaded: async (meta, qs) => (banks.set(meta.id, { meta, qs }), meta),
     overwriteCached: async (meta, qs) => void banks.set(meta.id, { meta, qs }),
+    deleteBank: async (id) => void banks.delete(id),
   };
 }
 
@@ -328,4 +329,34 @@ test('Admin thay thế ngân hàng trên cloud: thêm câu mới, gỡ câu khô
   assert.equal(r.removed, 10);
   assert.equal(r.added, 5);
   assert.ok(r.ok);
+});
+
+test('xóa ngân hàng: xóa thật trên cloud theo UUID (kèm câu hỏi), ngân hàng khác nguyên vẹn, bản đệm không sống lại; người thường không xóa được', async () => {
+  const fake = createFakeSupabase();
+  fake.addUser('a@x.vn', 'matkhau1', 'admin');
+  fake.addUser('u@x.vn', 'matkhau2', 'user');
+  const { c: admin } = mkCloud(fake);
+  await admin.signIn('a@x.vn', 'matkhau1');
+  const repo = new RemoteBankRepository(admin);
+  const A = mkLocal(20); const B = mkLocal(30);
+  B.meta = { ...B.meta, id: 'b2', name: 'B' }; B.qs = B.qs.map((q, i) => ({ ...q, id: `b2:${i}`, bankId: 'b2', uid: uuid() }));
+  const lp = port([A, B]);
+  const ra = await uploadBank('b1', lp, repo);
+  const rb = await uploadBank('b2', lp, repo);
+  await repo.setPublished(ra.remoteId, true); await repo.setPublished(rb.remoteId, true);
+  // người thường không xóa được
+  const { c: user } = mkCloud(fake); await user.signIn('u@x.vn', 'matkhau2'); await user.loadRole();
+  await assert.rejects(new RemoteBankRepository(user).deleteBank(ra.remoteId), /quyền|không xóa/);
+  assert.equal(fake.tables.question_banks.length, 2);
+  // admin xóa A
+  await repo.deleteBank(ra.remoteId);
+  assert.equal(fake.tables.question_banks.length, 1);
+  assert.equal(fake.tables.questions.length, 30);
+  assert.ok(fake.tables.questions.every((q) => q.bank_id === rb.remoteId));
+  // máy khác còn bản đệm của A: đồng bộ phải gỡ A, giữ B
+  const rep = await syncFromCloud(lp, repo, true);
+  assert.deepEqual(rep.removed, ['Ngân hàng thử']);
+  assert.deepEqual([...lp.banks.keys()], ['b2']);
+  assert.equal(lp.banks.get('b2')!.qs.length, 30);
+  await assert.rejects(repo.deleteBank(ra.remoteId), /không xóa/); // đã mất rồi
 });
