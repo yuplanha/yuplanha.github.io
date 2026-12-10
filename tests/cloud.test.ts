@@ -5,8 +5,8 @@ import path from 'node:path';
 import { readXlsx } from '../src/core/xlsx';
 import { analyzeWorkbook } from '../src/core/importer';
 import { Cloud, parseConfig } from '../src/core/supabase';
-import { RemoteBankRepository, RemoteDriveRepository, displayNumbers, questionToRow, rowToQuestion } from '../src/core/repos';
-import { downloadBank, LocalPort, uploadBank } from '../src/core/cloudSync';
+import { applyReveal, RemoteBankRepository, RemoteDriveRepository, displayNumbers, questionToRow, rowToQuestion } from '../src/core/repos';
+import { downloadBank, LocalPort, syncFromCloud, replaceRemote, uploadBank } from '../src/core/cloudSync';
 import { uuid } from '../src/core/uuid';
 import type { BankMeta, Question } from '../src/core/types';
 import type { DriveResource } from '../src/core/drive';
@@ -41,6 +41,7 @@ function port(initial: { meta: BankMeta; qs: Question[] }[] = []): LocalPort & {
     getQuestions: async (id) => banks.get(id)!.qs,
     setRemoteId: async (id, r) => void (banks.get(id)!.meta = { ...banks.get(id)!.meta, remoteId: r }),
     saveDownloaded: async (meta, qs) => (banks.set(meta.id, { meta, qs }), meta),
+    overwriteCached: async (meta, qs) => void banks.set(meta.id, { meta, qs }),
   };
 }
 
@@ -220,8 +221,10 @@ test('tải ngân hàng về máy khác: đủ câu, cùng uid; tải lần hai 
   await admin.signIn('a@x.vn', 'matkhau1');
   const local = mkLocal(120);
   const r = await uploadBank('b1', port([local]), new RemoteBankRepository(admin));
+  await new RemoteBankRepository(admin).setPublished(r.remoteId, true);
   const { c: user } = mkCloud(fake);
   await user.signIn('u@x.vn', 'matkhau2');
+  await user.loadRole();
   const userRemote = new RemoteBankRepository(user);
   const list = await userRemote.listBanks();
   assert.equal(list[0].questionCount, 120);
@@ -238,6 +241,7 @@ test('tải ngân hàng về máy khác: đủ câu, cùng uid; tải lần hai 
   assert.equal(down.meta.questionCount, 120);
   assert.deepEqual(down.qs.map((q) => q.uid), local.qs.map((q) => q.uid));
   assert.deepEqual(down.qs.map((q) => q.text), local.qs.map((q) => q.text));
+  assert.ok(down.qs.every((q) => q.locked && q.explanation === '' && q.answerRaw === ''), 'người dùng thường không nhận đáp án');
   await assert.rejects(downloadBank(r.remoteId, lp2, userRemote, () => 'bDown2'), /đã có trong máy/);
   assert.equal(lp2.banks.size, 2);
 });
@@ -252,4 +256,76 @@ test('cấu hình dựng sẵn: tự kết nối; ghi đè được; ngắt kế
   c.setConfig(null);
   assert.equal(c.usingBuiltIn(), true);
   assert.equal(new Cloud(undefined, mem()).getState().configured, false);
+});
+
+test('truy cập công khai: khách thấy ngân hàng đã công khai, KHÔNG có đáp án; đáp án chỉ lấy qua reveal; khách không ghi/đọc dữ liệu riêng', async () => {
+  const fake = createFakeSupabase();
+  fake.addUser('a@x.vn', 'matkhau1', 'admin');
+  const { c: admin } = mkCloud(fake);
+  await admin.signIn('a@x.vn', 'matkhau1');
+  const adminRepo = new RemoteBankRepository(admin);
+  const local = mkLocal(40);
+  const up = await uploadBank('b1', port([local]), adminRepo);
+  const { c: guest } = mkCloud(fake); // không đăng nhập
+  const g = new RemoteBankRepository(guest);
+  assert.deepEqual(await g.listBanks(), [], 'ngân hàng ẩn thì khách không thấy');
+  await adminRepo.setPublished(up.remoteId, true);
+  const list = await g.listBanks();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].questionCount, 40);
+  const qs = await g.getQuestions(up.remoteId, 'g1');
+  assert.equal(qs.length, 40);
+  const raw = JSON.stringify(qs);
+  assert.ok(qs.every((q) => q.locked && q.explanation === '' && q.citation === '' && q.answerRaw === ''));
+  const secret = local.qs.find((q) => q.explanation)!;
+  assert.ok(!raw.includes(secret.explanation), 'giải thích không được lộ');
+  // đáp án chỉ qua reveal
+  const ans = await g.reveal(qs.slice(0, 5).map((q) => q.uid!));
+  assert.equal(ans.size, 5);
+  const q0 = applyReveal(qs[0], ans.get(qs[0].uid!)!);
+  assert.deepEqual(q0.parsed, local.qs[0].parsed);
+  assert.equal(q0.explanation, local.qs[0].explanation);
+  // khách không đọc bảng gốc, không ghi, không đọc dữ liệu cá nhân
+  await assert.rejects(guest.rest('/questions?select=*'));
+  await assert.rejects(guest.rest('/profiles?select=*'));
+  await assert.rejects(guest.rest('/question_banks', { method: 'POST', body: JSON.stringify({ id: uuid(), name: 'x' }) }));
+  await assert.rejects(guest.rest(`/question_banks?id=eq.${up.remoteId}`, { method: 'DELETE' }));
+  // ẩn lại thì reveal cũng không trả gì
+  await adminRepo.setPublished(up.remoteId, false);
+  assert.equal((await g.reveal([qs[0].uid!])).size, 0);
+  // đồng bộ cho khách: tải về bộ nhớ đệm không đáp án
+  await adminRepo.setPublished(up.remoteId, true);
+  const lp = port();
+  const rep = await syncFromCloud(lp, g);
+  assert.equal(rep.downloaded, 1);
+  assert.equal([...lp.banks.values()][0].meta.locked, true);
+  // Admin không được đẩy bản không đáp án lên cloud
+  const [lockedBank] = [...lp.banks.values()];
+  await assert.rejects(uploadBank(lockedBank.meta.id, lp, adminRepo), /chưa có đáp án/);
+  // Admin đăng nhập: đồng bộ lại sẽ thay bản không đáp án bằng bản đầy đủ
+  const rep2 = await syncFromCloud(lp, adminRepo, true);
+  assert.equal(rep2.updated, 1);
+  assert.ok(![...lp.banks.values()][0].qs.some((q) => q.locked));
+  assert.equal([...lp.banks.values()][0].qs[0].explanation, local.qs[0].explanation);
+});
+
+test('Admin thay thế ngân hàng trên cloud: thêm câu mới, gỡ câu không còn, số lượng khớp', async () => {
+  const fake = createFakeSupabase();
+  fake.addUser('a@x.vn', 'matkhau1', 'admin');
+  const { c: admin } = mkCloud(fake);
+  await admin.signIn('a@x.vn', 'matkhau1');
+  const repo = new RemoteBankRepository(admin);
+  const local = mkLocal(30);
+  const lp = port([local]);
+  await uploadBank('b1', lp, repo);
+  const b = lp.banks.get('b1')!;
+  const kept = b.qs.slice(0, 20);
+  const fresh = mkLocal(35).qs.slice(30).map((q, i) => ({ ...q, id: `b1:${20 + i}`, order: 20 + i }));
+  b.qs = [...kept, ...fresh];
+  b.meta = { ...b.meta, questionCount: 25, version: 2 };
+  const r = await replaceRemote('b1', lp, repo);
+  assert.equal(r.remoteCount, 25);
+  assert.equal(r.removed, 10);
+  assert.equal(r.added, 5);
+  assert.ok(r.ok);
 });

@@ -4,6 +4,8 @@ import { Icon } from './icons';
 import { checkDraft, DriveDraft, DriveFilter, DriveKind, DriveRepository, DriveResource, filterResources, KIND_LABEL, KINDS, moveResource, topicsOf, validateDriveUrl } from '../core/drive';
 import { uuid } from '../core/uuid';
 import { ADMIN_ONLY_MSG, useRole } from './role';
+import { CommunityShare } from './CommunityShare';
+import { useCloud } from './cloudHook';
 
 const fmt = (t: number) => new Date(t).toLocaleDateString('vi-VN');
 const EMPTY: DriveDraft = { title: '', description: '', topic: '', resourceType: 'auto', driveUrl: '', isPublished: true };
@@ -34,6 +36,8 @@ export function DrivePage({ toast, onChanged, repo, source }: { toast: (m: strin
   const [all, setAll] = useState<DriveResource[] | null>(null);
   const [error, setError] = useState('');
   const [f, setF] = useState<DriveFilter>({ q: '', topic: '', type: '', publishedOnly: true });
+  const cs = useCloud();
+  const [sharing, setSharing] = useState(false);
   const [editing, setEditing] = useState<{ id?: string; draft: DriveDraft } | null>(null);
   const [deleting, setDeleting] = useState<DriveResource | null>(null);
 
@@ -99,8 +103,11 @@ export function DrivePage({ toast, onChanged, repo, source }: { toast: (m: strin
       <section className="hero">
         <div>
           <p className="eyebrow">Thư viện</p>
-          <h1>TÀI LIỆU GOOGLE DRIVE</h1>
-          <p className="muted lead">Tài liệu tham khảo được Admin chia sẻ. Bấm "Mở" để xem trên Google Drive trong thẻ mới.</p>
+          <h1>Thư viện tài liệu cộng đồng</h1>
+          <p className="muted lead">Tài liệu do Admin và cộng đồng chia sẻ (tài liệu cộng đồng được Admin kiểm duyệt). Bấm "Mở" để xem trên Google Drive trong thẻ mới.</p>
+        </div>
+        <div className="hero-actions">
+          <button className="btn primary big" onClick={() => (cs.configured ? setSharing(true) : toast('Cần kết nối Supabase để gửi tài liệu cho cộng đồng.'))} data-testid="share-open">+ CHIA SẺ TÀI LIỆU CỦA BẠN</button>
         </div>
         {isAdmin && (
           <div className="hero-actions">
@@ -193,6 +200,7 @@ export function DrivePage({ toast, onChanged, repo, source }: { toast: (m: strin
         </ul>
       )}
 
+      {sharing && <CommunityShare onClose={() => setSharing(false)} onDone={() => undefined} />}
       {editing && <DriveForm key={editing.id ?? 'new'} initial={editing.draft} isEdit={!!editing.id} topics={topics} onClose={() => setEditing(null)} onSave={async (d) => {
         const errs = await save(editing.id, d);
         if (!errs) setEditing(null);

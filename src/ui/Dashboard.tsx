@@ -56,12 +56,13 @@ export function Dashboard({
   return (
     <div className="page">
       {cs.configured && (
-        <section className="panel" data-testid="welcome">
-          <h1>Chào mừng đến với Study Hub!</h1>
-          <p className="muted lead">Ngân hàng câu hỏi đã sẵn sàng. Bạn có thể bắt đầu ôn tập ngay mà không cần đăng nhập.</p>
+        <section className="panel welcome" data-testid="welcome">
+          <p className="brand-eyebrow">yuplanha · Learn Together. Grow Together.</p>
+          <h1>Chào mừng đến với yuplanha!</h1>
+          <p className="muted lead">Không gian ôn tập và chia sẻ tri thức dành cho cộng đồng.</p>
           <p data-testid="welcome-stats"><strong>{total}</strong> câu hỏi công khai · <strong>{topicCount}</strong> chủ đề</p>
           <div className="row-end" style={{ justifyContent: 'flex-start', gap: 8 }}>
-            <button className="btn primary" onClick={onQuick} disabled={!ready} data-testid="welcome-practice">Bắt đầu luyện tập</button>
+            <button className="btn primary" onClick={onQuick} disabled={!ready} data-testid="welcome-practice">Bắt đầu ôn tập</button>
             <button className="btn" onClick={onNewExam} disabled={!ready} data-testid="welcome-exam">Tạo đề thi</button>
           </div>
           <p className="small" data-testid="welcome-status">
@@ -120,7 +121,7 @@ export function Dashboard({
         </div>
       )}
 
-      <UploadZone onFile={onFile} compact={banks.length > 0} label={banks.length ? 'Thêm ngân hàng mới từ file Excel' : undefined} />
+      {(!cs.configured || (cs.signedIn && cs.role === 'admin')) && <UploadZone onFile={onFile} compact={banks.length > 0} label={banks.length ? 'Thêm ngân hàng mới từ file Excel' : undefined} />}
 
       {banks.length === 0 ? (
         <Empty title="Chưa có ngân hàng câu hỏi nào" icon="database">

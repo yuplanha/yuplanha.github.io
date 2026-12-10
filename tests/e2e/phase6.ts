@@ -104,7 +104,7 @@ await step('sai mật khẩu báo rõ; người dùng thường đăng nhập: v
 await step('đăng xuất rồi đăng nhập Admin: máy chủ xác nhận Admin; chẩn đoán đạt', async () => {
   await page.click('[data-testid=cloud-signout]');
   await page.waitForSelector('#cloud-email');
-  assert.match(await page.locator('[data-testid=role-badge]').innerText(), /Đăng nhập Supabase/);
+  assert.match(await page.locator('[data-testid=role-badge]').innerText(), /Đăng nhập \/ Đăng ký/);
   await login(page, 'admin@x.vn', 'matkhau1');
   await page.waitForSelector('[data-testid=cloud-signout]');
   assert.equal((await page.locator('[data-testid=cloud-role]').innerText()).trim(), 'Admin');
@@ -126,15 +126,18 @@ await step('Admin nhập file Excel vào máy rồi đẩy lên Supabase: nút b
   await page.waitForSelector('[data-testid=preview-stats]');
   await page.click('[data-testid=import-confirm]');
   await page.waitForSelector('[data-testid=toast]');
+  // Admin đang đăng nhập: nhập xong là tự ghi lên Supabase (không cần bấm đẩy)
+  await page.waitForFunction(() => /Đã lưu lên Supabase/.test(document.body.innerText), null, { timeout: 30000 });
+  assert.equal(fake.tables.questions.length, 700);
+  assert.equal(fake.tables.question_banks.length, 1);
+  assert.equal(fake.tables.question_banks[0].is_published, false); // mặc định ẩn
   await page.click('[data-nav=dam-may]');
   assert.equal(await page.locator('[data-testid=push-bank]').first().isDisabled(), true);
   await page.check('[data-testid=backed-up]');
-  await page.click('[data-testid=push-bank]');
-  await page.waitForFunction(() => /Đã đẩy/.test(document.querySelector('[data-testid=cloud-result]')?.textContent ?? ''), null, { timeout: 30000 });
-  assert.equal(fake.tables.questions.length, 700);
-  assert.equal(fake.tables.question_banks.length, 1);
-  assert.match(await page.locator('[data-testid=cloud-result]').innerText(), /700 câu/);
-  assert.match(await page.locator('[data-testid=push-panel]').innerText(), /đã liên kết/);
+  await page.click('[data-testid=remote-list]');
+  await page.click('[data-testid=toggle-publish]');
+  await page.waitForFunction(() => /Đã công khai/.test(document.body.innerText));
+  assert.equal(fake.tables.question_banks[0].is_published, true);
   await page.click('[data-testid=push-bank]');
   await page.waitForFunction(() => /gửi 0 câu mới, 700 câu đã có/.test(document.querySelector('[data-testid=cloud-result]')?.textContent ?? ''));
   assert.equal(fake.tables.questions.length, 700);
@@ -183,29 +186,94 @@ await step('thiết bị khác: người dùng đăng nhập thấy chỉ tài l
   await p2.screenshot({ path: path.join(SHOTS, '32-drive-cloud-user.png') });
 });
 
-await step('thiết bị khác: tải ngân hàng về máy (700 câu), luyện tập được; người dùng không import/xóa được', async () => {
-  await p2.click('[data-nav=dam-may]');
-  await p2.click('[data-testid=remote-list]');
-  await p2.waitForSelector('[data-testid=remote-banks]');
-  assert.match(await p2.locator('[data-testid=remote-banks]').innerText(), /700 câu/);
-  await p2.click('[data-testid=pull-bank]');
-  await p2.waitForFunction(() => /Đã tải/.test(document.querySelector('[data-testid=cloud-result]')?.textContent ?? ''), null, { timeout: 30000 });
-  await p2.waitForFunction(() => /Đã có trong máy/.test(document.querySelector('[data-testid=remote-banks]')?.textContent ?? ''));
-  const info = await p2.evaluate(async () => { const d = (window as any).__quizDb; const [b] = await d.listBanks(); const q = await d.getQuestions(b.id); return { n: q.length, remote: b.remoteId, uids: new Set(q.map((x: any) => x.uid)).size, sample: q[0] }; });
+await step('thiết bị khác: ngân hàng công khai tự về máy sau đăng nhập (700 câu, KHÔNG có đáp án); người dùng không import/xóa được', async () => {
+  await p2.click('[data-nav=tong-quan]');
+  await p2.waitForFunction(() => /Đã kết nối Supabase/.test(document.querySelector('[data-testid=sync-status]')?.textContent ?? ''), null, { timeout: 30000 });
+  assert.match(await p2.locator('[data-testid=welcome-stats]').innerText(), /700/);
+  const info = await p2.evaluate(async () => { const d = (window as any).__quizDb; const [b] = await d.listBanks(); const q = await d.getQuestions(b.id); return { n: q.length, locked: b.locked, remote: b.remoteId, withAnswer: q.filter((x: any) => x.answerRaw || x.explanation || x.citation).length }; });
   assert.equal(info.n, 700);
-  assert.equal(info.uids, 700);
+  assert.equal(info.locked, true);
   assert.ok(info.remote);
-  assert.ok(info.sample.text && info.sample.parsed && info.sample.answerRaw);
+  assert.equal(info.withAnswer, 0);
   await p2.click('[data-nav=ngan-hang]');
   await p2.waitForSelector('[data-testid=import-area]');
   assert.equal(await p2.locator('[data-testid=open-replace]').isDisabled(), true);
   assert.equal(await p2.locator('[data-testid=open-delete]').isDisabled(), true);
-  // tạo đề và làm bài trên bản đã tải
   await p2.click('[data-nav=tao-de]');
   await p2.waitForSelector('[data-testid=start-exam]');
 });
-
 await B.ctx.close();
+
+// ---------- Khách: không đăng nhập, không cấu hình thủ công, máy trống
+const G = await newCtx();
+await G.ctx.addInitScript(([u, k]) => { try { localStorage.setItem('cloudConfig', JSON.stringify({ url: u, key: k })); } catch { /* bỏ qua */ } }, [PROJECT, KEY]);
+await G.page.goto(URL);
+await step('khách (không đăng nhập, máy trống) tự thấy ngân hàng công khai 700 câu, không có đáp án trong bộ nhớ, không import được', async () => {
+  const g = G.page;
+  await g.waitForFunction(() => /Đã kết nối Supabase/.test(document.querySelector('[data-testid=sync-status]')?.textContent ?? ''), null, { timeout: 30000 });
+  assert.match(await g.locator('[data-testid=welcome-stats]').innerText(), /700/);
+  assert.match(await g.locator('[data-testid=login-nudge]').innerText(), /Không cần tài khoản/);
+  const info = await g.evaluate(async () => { const d = (window as any).__quizDb; const [b] = await d.listBanks(); const q = await d.getQuestions(b.id); return { n: q.length, withAnswer: q.filter((x: any) => x.answerRaw || x.explanation).length }; });
+  assert.equal(info.n, 700);
+  assert.equal(info.withAnswer, 0);
+  await g.screenshot({ path: path.join(SHOTS, '33-khach.png') });
+});
+await step('khách luyện tập: đáp án + giải thích chỉ xuất hiện sau khi bấm Kiểm tra (lấy từ máy chủ)', async () => {
+  const g = G.page;
+  const before = fake.revealCalls?.() ?? 0;
+  await g.click('[data-testid=welcome-practice]');
+  await g.waitForSelector('[data-testid=runner][data-mode=practice]');
+  for (let i = 0; i < 8 && (await g.locator('[data-testid=explain]').count()) === 0; i++) {
+    const c = g.locator('.choice').first();
+    if (await c.count()) await c.click();
+    else await g.locator('[data-testid=runner] input[type=text], [data-testid=runner] textarea').first().fill('x').catch(() => {});
+    if (await g.locator('[data-testid=check-answer]').isEnabled()) { await g.click('[data-testid=check-answer]'); break; }
+    await g.click('[data-testid=next]').catch(() => {});
+  }
+  await g.waitForSelector('[data-testid=explain]', { timeout: 15000 });
+  assert.match((await g.locator('[data-testid=explain]').getAttribute('data-verdict')) ?? '', /correct|wrong|manual/);
+  assert.ok((fake.revealCalls?.() ?? 1) > before);
+});
+await step('khách gửi tài liệu (không đăng nhập): link sai bị chặn, link đúng vào hàng chờ; Admin duyệt thì mới công khai', async () => {
+  const g = G.page;
+  await g.click('[data-nav=tai-lieu]');
+  await g.waitForSelector('[data-testid=share-open]');
+  assert.equal(await g.locator('[data-testid=drive-card]').count(), 1);
+  await g.click('[data-testid=share-open]');
+  await g.fill('#sh-title', 'Đề cương Giải phẫu');
+  await g.fill('#sh-url', 'https://example.com/x');
+  await g.click('[data-testid=share-send]');
+  assert.ok(await g.locator('[data-testid=share-url-err]').count());
+  await g.fill('#sh-url', 'https://drive.google.com/file/d/ABCDEFGHIJKLMNOP/view');
+  await g.click('[data-testid=share-send]');
+  assert.ok((await g.locator('.field-err').allInnerTexts()).some((t) => /xác nhận/.test(t)), 'phải tích xác nhận quyền chia sẻ');
+  await g.check('#sh-confirm');
+  await g.click('[data-testid=share-send]');
+  assert.match(await g.locator('[data-testid=share-thanks]').innerText(), /Cảm ơn bạn đã đóng góp tài liệu cho yuplanha/);
+  assert.equal(fake.tables.drive_submissions.length, 1);
+  assert.equal(fake.tables.drive_submissions[0].status, 'pending');
+  await g.click('[data-testid=share-close]');
+  assert.equal(await g.locator('[data-testid=drive-card]').count(), 1, 'chưa duyệt thì chưa công khai');
+  assert.equal(await g.locator('[data-nav=duyet-tai-lieu]').count(), 0, 'khách không có trang duyệt');
+});
+await G.ctx.close();
+const A2 = await newCtx();
+await A2.ctx.addInitScript(([u, k]) => { try { localStorage.setItem('cloudConfig', JSON.stringify({ url: u, key: k })); } catch { /* bỏ qua */ } }, [PROJECT, KEY]);
+await A2.page.goto(URL);
+await step('Admin thấy trang duyệt, duyệt tài liệu → xuất hiện trong thư viện công khai', async () => {
+  const a = A2.page;
+  await a.click('[data-nav=dam-may]');
+  await login(a, 'admin@x.vn', 'matkhau1');
+  await a.waitForSelector('[data-nav=duyet-tai-lieu]');
+  await a.click('[data-nav=duyet-tai-lieu]');
+  await a.waitForSelector('[data-testid=sub-item]');
+  await a.click('[data-testid=approve]');
+  await a.waitForFunction(() => document.querySelectorAll('[data-testid=sub-item]').length === 0);
+  assert.equal(fake.tables.drive_submissions[0].status, 'approved');
+  assert.equal(fake.tables.drive_resources.filter((r: any) => r.is_published).length, 2);
+});
+await A2.ctx.close();
+
 await browser.close();
 assert.deepEqual(secretSeen, [], 'có yêu cầu dùng khóa không phải publishable: ' + secretSeen.join(','));
 if (errors.length) {

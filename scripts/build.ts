@@ -40,7 +40,8 @@ const css = fs.readFileSync(path.join(root, 'src/styles.css'), 'utf8');
 const script = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const fontLink =
   '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">';
-const title = 'Ôn thi trắc nghiệm';
+const title = 'yuplanha – Ôn thi trắc nghiệm';
+const favicon = '<link rel="icon" href="data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#F4BE38"/><text x="32" y="46" font-size="40" font-family="Arial" font-weight="700" text-anchor="middle" fill="#587529">y</text></svg>') + '">';
 
 const standalone = `<!doctype html>
 <html lang="vi">
@@ -48,6 +49,7 @@ const standalone = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${title}</title>
+${favicon}
 ${fontLink}
 <style>${css}</style>
 </head>

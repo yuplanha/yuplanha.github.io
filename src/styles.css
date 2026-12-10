@@ -1,23 +1,23 @@
 /* Bố cục: thanh điều hướng trái + vùng nội dung; trên điện thoại thanh trái thành ngăn kéo. */
 :root {
-  --bg: #f1f5f6;
+  --bg: #FBFAF3;
   --surface: #ffffff;
-  --surface-2: #e8eff1;
-  --fg: #12262b;
-  --muted: #536970;
-  --line: #d3dee1;
-  --accent: #0a7872;
+  --surface-2: #F3F1E2;
+  --fg: #1F2A14;
+  --muted: #5A6550;
+  --line: #E3E0CC;
+  --accent: #587529;
   --accent-fg: #ffffff;
-  --accent-soft: #d9efec;
-  --good: #1b7f45;
-  --good-soft: #dcf2e4;
-  --warn: #925a0b;
-  --warn-soft: #fbecd0;
+  --accent-soft: #E9F0CF;
+  --good: #3d6b1f;
+  --good-soft: #E3EDCB;
+  --warn: #6B5200;
+  --warn-soft: #FBEFB3;
   --bad: #b83227;
   --bad-soft: #fbe1de;
   --info: #265f9e;
   --info-soft: #dce9f7;
-  --c-single: #0a7872;
+  --c-single: #587529;
   --c-multiple: #2f6db5;
   --c-truefalse: #b3730d;
   --c-matching: #7a4fb3;
@@ -30,24 +30,24 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #0d1a1d;
-    --surface: #132428;
-    --surface-2: #1b3237;
-    --fg: #e5f0f1;
-    --muted: #94acb2;
-    --line: #27434a;
-    --accent: #3cc4b9;
-    --accent-fg: #052321;
-    --accent-soft: #123a3b;
-    --good: #5fd58b;
-    --good-soft: #143523;
-    --warn: #f0b95a;
-    --warn-soft: #3a2d10;
+    --bg: #151b0d;
+    --surface: #1e2714;
+    --surface-2: #2a361c;
+    --fg: #f2f4e8;
+    --muted: #b3bd9b;
+    --line: #3b4a26;
+    --accent: #EDDA5E;
+    --accent-fg: #1b2410;
+    --accent-soft: #3a4a1c;
+    --good: #a8cf5a;
+    --good-soft: #2c3d17;
+    --warn: #F4BE38;
+    --warn-soft: #40330f;
     --bad: #ff8d83;
     --bad-soft: #3d1b19;
     --info: #7db4ee;
     --info-soft: #162c44;
-    --c-single: #3cc4b9;
+    --c-single: #EDDA5E;
     --c-multiple: #7db4ee;
     --c-truefalse: #f0b95a;
     --c-matching: #b895ec;
@@ -59,24 +59,24 @@
   }
 }
 :root[data-theme='dark'] {
-  --bg: #0d1a1d;
-  --surface: #132428;
-  --surface-2: #1b3237;
-  --fg: #e5f0f1;
-  --muted: #94acb2;
-  --line: #27434a;
-  --accent: #3cc4b9;
-  --accent-fg: #052321;
-  --accent-soft: #123a3b;
-  --good: #5fd58b;
-  --good-soft: #143523;
-  --warn: #f0b95a;
-  --warn-soft: #3a2d10;
+  --bg: #151b0d;
+  --surface: #1e2714;
+  --surface-2: #2a361c;
+  --fg: #f2f4e8;
+  --muted: #b3bd9b;
+  --line: #3b4a26;
+  --accent: #EDDA5E;
+  --accent-fg: #1b2410;
+  --accent-soft: #3a4a1c;
+  --good: #a8cf5a;
+  --good-soft: #2c3d17;
+  --warn: #F4BE38;
+  --warn-soft: #40330f;
   --bad: #ff8d83;
   --bad-soft: #3d1b19;
   --info: #7db4ee;
   --info-soft: #162c44;
-  --c-single: #3cc4b9;
+  --c-single: #EDDA5E;
   --c-multiple: #7db4ee;
   --c-truefalse: #f0b95a;
   --c-matching: #b895ec;
@@ -2058,3 +2058,47 @@ i.nav-num.flag::after {
   .tut-num { text-align: left; font-size: 3rem; }
   .tut-nav .btn { flex: 1; }
 }
+
+/* ================= yuplanha: nhận diện và bảng màu =================
+   Golden Yellow #F4BE38 · Soft Yellow #EDDA5E · Olive Green #71951E · Dark Olive Green #587529
+   Chữ trên nền vàng/olive dùng mực đậm để đủ tương phản (chữ trắng trên #71951E chỉ đạt 3.5:1). */
+:root { --gold: #F4BE38; --gold-soft: #EDDA5E; --olive: #71951E; --olive-dark: #587529; --ink: #10170a; --cta: #71951E; --cta-fg: #10170a; }
+body { background: var(--bg); }
+.sidebar { background: var(--olive-dark); border-color: var(--olive-dark); color: #fff; }
+.sidebar .brand .brand-name { color: #fff; font-size: 1.25rem; letter-spacing: 0.01em; }
+.sidebar .brand-tag { display: block; font-size: 0.74rem; color: var(--gold-soft); }
+.sidebar .muted, .sidebar .small { color: rgba(255, 255, 255, 0.86); }
+.sidebar .logo { background: var(--gold); color: var(--ink); }
+.sidebar .nav-item { color: #fff; }
+.sidebar .nav-item:hover { background: rgba(255, 255, 255, 0.14); }
+.sidebar .nav-item.on { background: var(--gold); color: var(--ink); font-weight: 700; }
+.sidebar .btn { background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.35); color: #fff; }
+.sidebar .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.24); }
+.sidebar .role-switch, .sidebar .role-switch * { color: #fff; }
+.sidebar select { color: var(--fg); }
+.topbar { background: var(--olive-dark); color: #fff; border-radius: 12px; }
+.topbar .icon-btn, .topbar .brand-sm { color: #fff; font-weight: 700; }
+.btn.primary { background: var(--cta); border-color: var(--cta); color: var(--cta-fg); font-weight: 700; }
+.btn.primary:hover:not(:disabled) { background: var(--olive-dark); border-color: var(--olive-dark); color: #fff; filter: none; }
+.btn:focus-visible, .nav-item:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.progress > span { background: var(--cta); }
+.panel, .card { border-radius: 14px; }
+.eyebrow { color: var(--olive-dark); font-weight: 700; }
+:root[data-theme='dark'] .eyebrow { color: var(--gold-soft); }
+.welcome { background: linear-gradient(135deg, var(--gold) 0%, var(--gold-soft) 100%); border: 0; color: var(--ink); }
+.welcome h1, .welcome .lead, .welcome p, .welcome strong { color: var(--ink); }
+.welcome .brand-eyebrow { margin: 0 0 4px; font-weight: 700; letter-spacing: 0.04em; color: var(--olive-dark); }
+.welcome .callout { background: rgba(255, 255, 255, 0.78); border-color: var(--olive); color: var(--ink); }
+.welcome .btn:not(.primary) { background: #fff; color: var(--ink); border-color: var(--olive-dark); }
+.badge.tone-warn { background: var(--gold-soft); color: var(--ink); }
+.badge.tone-good { background: var(--olive); color: var(--ink); }
+.badge.tone-bad { background: var(--bad-soft); color: var(--bad); }
+.btn.big { padding: 12px 20px; font-size: 1rem; }
+.app-footer { grid-column: 1 / -1; margin-top: 8px; padding: 14px 18px; border-radius: 14px; background: var(--olive-dark); color: #fff; display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; font-size: 0.88rem; }
+.app-footer strong { color: var(--gold); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .welcome { background: linear-gradient(135deg, #5b4a12, #4d5a1d); } :root:not([data-theme='light']) .welcome h1, :root:not([data-theme='light']) .welcome p, :root:not([data-theme='light']) .welcome strong, :root:not([data-theme='light']) .welcome .lead { color: #f6f2d4; } }
+:root[data-theme='dark'] .welcome { background: linear-gradient(135deg, #5b4a12, #4d5a1d); }
+:root[data-theme='dark'] .welcome h1, :root[data-theme='dark'] .welcome p, :root[data-theme='dark'] .welcome strong, :root[data-theme='dark'] .welcome .lead { color: #f6f2d4; }
+
+.sidebar .role-switch { display: block; line-height: 1.45; }
+.sidebar .role-switch .btn { margin-top: 6px; }

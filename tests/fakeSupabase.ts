@@ -15,9 +15,10 @@ const DRIVE_RE = /^https:\/\/(drive|docs)\.google\.com\/[^\s]+$/;
 
 export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
   const users: FakeUser[] = [];
+  let revealN = 0;
   const tokens = new Map<string, string>(); // access -> userId
   const refresh = new Map<string, string>(); // refresh -> userId
-  const tables: Record<string, Row[]> = { question_banks: [], questions: [], drive_resources: [], import_history: [], bank_versions: [] };
+  const tables: Record<string, Row[]> = { question_banks: [], questions: [], drive_resources: [], import_history: [], bank_versions: [], drive_submissions: [] };
   const log: { method: string; path: string; status: number }[] = [];
   let n = 0;
 
@@ -107,12 +108,55 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
 
     // ---------------- PostgREST
     if (!p.startsWith('/rest/v1/')) return finish(err(404, '404', 'not found'));
-    if (!user) return finish(err(401, 'PGRST301', 'JWT required'));
-    const isAdmin = user.role === 'admin';
+    const isAdmin = user?.role === 'admin';
     const target = p.slice('/rest/v1/'.length);
+    if (!user) {
+      // khách (anon): chỉ đọc ngân hàng/tài liệu công khai, view không đáp án, và hàm lấy đáp án
+      const okGuest = ['question_banks', 'public_questions', 'drive_resources', 'rpc/reveal_answers', 'rpc/submit_drive_resource'];
+      if (!okGuest.includes(target) || (method !== 'GET' && target !== 'rpc/reveal_answers' && target !== 'rpc/submit_drive_resource')) return finish(err(401, '42501', 'permission denied for table ' + target));
+    }
     const prefer = h.get('prefer') ?? '';
 
     if (target === 'rpc/is_admin') return finish(json(200, isAdmin));
+    const pubIds = () => new Set(tables.question_banks.filter((b) => b.is_published).map((b) => b.id));
+    const strip = (r: Row): Row => {
+      const body = JSON.parse(JSON.stringify(r.body));
+      delete body.answerRaw; delete body.explanation; delete body.citation; delete body.parsed?.correct; body.issues = [];
+      return { ...r, body };
+    };
+    if (target === 'rpc/submit_drive_resource') {
+      const subs = (tables.drive_submissions ??= []);
+      if (body.p_hp) return finish(json(200, '00000000-0000-0000-0000-000000000000'));
+      if (!/^https:\/\/(drive|docs)\.google\.com\//.test(String(body.p_url))) return finish(err(400, 'P0001', 'Link phải là https://drive.google.com hoặc https://docs.google.com.'));
+      if (!String(body.p_title ?? '').trim()) return finish(err(400, 'P0001', 'Tên tài liệu phải từ 1 đến 200 ký tự.'));
+      if (subs.filter((r) => Date.now() - Date.parse(r.created_at) < 3600e3).length >= 30) return finish(err(400, 'P0001', 'Hệ thống đang nhận quá nhiều tài liệu'));
+      if (subs.some((r) => r.drive_url === body.p_url)) return finish(err(400, 'P0001', 'Link này đã được gửi hoặc đã có trong thư viện.'));
+      const id = 'sub-' + (subs.length + 1);
+      subs.push({ id, title: body.p_title, description: body.p_description, topic: body.p_topic, resource_type: body.p_type, drive_url: body.p_url, submitter_name: body.p_name, submitter_email: body.p_email, status: 'pending', created_at: new Date().toISOString(), reviewed_at: null, rejection_reason: null });
+      return finish(json(200, id));
+    }
+    if (target === 'rpc/review_drive_submission') {
+      if (!isAdmin) return finish(err(403, 'P0001', 'Chỉ Admin được duyệt tài liệu.'));
+      const r = (tables.drive_submissions ?? []).find((x) => x.id === body.p_id);
+      if (!r) return finish(err(400, 'P0001', 'Không tìm thấy tài liệu.'));
+      r.status = body.p_approve ? 'approved' : 'rejected';
+      r.rejection_reason = body.p_reason;
+      if (body.p_approve) tables.drive_resources.push({ id: 'dr-' + r.id, title: r.title, description: r.description, topic: r.topic, resource_type: 'file', drive_url: r.drive_url, is_published: true, display_order: 0, created_at: r.created_at, updated_at: r.created_at });
+      return finish(json(200, null));
+    }
+    if (target === 'rpc/reveal_answers') {
+      revealN++;
+      const ids = new Set<string>((body?.ids ?? []).slice(0, 300));
+      const ok = pubIds();
+      return finish(json(200, tables.questions.filter((q) => ids.has(q.id) && ok.has(q.bank_id)).map((q) => ({ id: q.id, answer: { correct: q.body.parsed?.correct ?? null, answerRaw: q.body.answerRaw, explanation: q.body.explanation, citation: q.body.citation } }))));
+    }
+    if (target === 'public_questions') {
+      const ok = pubIds();
+      const rows = filterRows(tables.questions.filter((q) => ok.has(q.bank_id)).map(strip), url.searchParams);
+      const hdr: Record<string, string> = prefer.includes('count=exact') ? { 'content-range': `0-0/${rows.length}` } : {};
+      const off = Number(url.searchParams.get('offset') ?? 0); const lim = url.searchParams.get('limit');
+      return finish(json(200, rows.slice(off, lim ? off + Number(lim) : undefined).slice(0, 1000), hdr));
+    }
 
     if (target === 'profiles') {
       if (method !== 'GET') return finish(err(403, '42501', 'new row violates row-level security policy for table "profiles"'));
@@ -121,6 +165,7 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     }
 
     const tbl = tables[target];
+    if (target === 'questions' && !isAdmin && method === 'GET') return finish(json(200, []));
     if (!tbl) return finish(err(404, '42P01', 'relation "public.' + target + '" does not exist'));
 
     const adminOnlyWrite = true;
@@ -128,8 +173,10 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     if (target === 'import_history' && !isAdmin) return finish(err(403, '42501', 'rls'));
 
     const visible = (): Row[] => {
+      if (target === 'drive_submissions') return isAdmin ? tbl : [];
       if (target === 'drive_resources') return tbl.filter((r) => r.is_published || isAdmin);
       if (target === 'import_history' || target === 'bank_versions') return isAdmin ? tbl : [];
+      if (target === 'question_banks') return isAdmin ? tbl : tbl.filter((r) => r.is_published);
       return tbl;
     };
 
@@ -173,7 +220,7 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
           if (!tables.question_banks.some((b) => b.id === it.bank_id)) return finish(err(409, '23503', 'foreign key violation'));
         }
         const now = new Date().toISOString();
-        staged.push({ created_at: now, updated_at: now, ...(target === 'question_banks' ? { version: 1 } : {}), ...(target === 'drive_resources' ? { is_published: true, display_order: 0 } : {}), ...it });
+        staged.push({ created_at: now, updated_at: now, ...(target === 'question_banks' ? { version: 1, is_published: false } : {}), ...(target === 'drive_resources' ? { is_published: true, display_order: 0 } : {}), ...it });
       }
       tbl.push(...staged);
       return finish(prefer.includes('return=representation') ? json(201, staged) : json(201, undefined));
@@ -188,5 +235,5 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     return finish(err(405, '405', 'method'));
   }
 
-  return { handle, users, tables, addUser, log, tokens, refresh };
+  return { revealCalls: () => revealN, handle, users, tables, addUser, log, tokens, refresh };
 }

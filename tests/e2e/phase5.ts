@@ -202,7 +202,7 @@ await step('Replace: tiến độ giữ lại, bản cũ lưu thành phiên bả
 await step('Drive: kiểm tra liên kết, thêm/sửa/ẩn/sắp xếp/xóa, mở thẻ mới, sao chép', async () => {
   await page.click('[data-nav=tai-lieu]');
   await page.waitForSelector('[data-testid=drive-page]');
-  assert.match(await page.locator('h1').innerText(), /TÀI LIỆU GOOGLE DRIVE/);
+  assert.match(await page.locator('h1').innerText(), /Thư viện tài liệu cộng đồng/);
   assert.equal(await page.locator('[data-testid=drive-card]').count(), 0); // không có dữ liệu mẫu cài sẵn
   const bad = ['javascript:alert(1)', 'http://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view', 'https://drive.google.com.evil.com/file/d/1AbCdEfGhIjKlMnOp/view', 'https://example.com/x'];
   for (const u of bad) {

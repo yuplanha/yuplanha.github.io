@@ -11,6 +11,7 @@ import { ImportDialog } from './ImportDialog';
 import { ImportHistory } from './ImportHistory';
 import { DrivePage } from './DrivePage';
 import { Tutorial } from './Tutorial';
+import { ReviewPage } from './ReviewPage';
 import { CloudPage } from './CloudPage';
 import { useCloud, useSyncState, setSyncState } from './cloudHook';
 import { applyReveal, RemoteBankRepository } from '../core/repos';
@@ -109,7 +110,7 @@ function useTheme() {
   return { theme, toggle: () => setTheme(effective() === 'dark' ? 'light' : 'dark'), effective: effective() };
 }
 
-const EXTRA = ['lam-bai', 'ket-qua'];
+const EXTRA = ['lam-bai', 'ket-qua', 'duyet-tai-lieu'];
 const pageFromHash = () => {
   const h = location.hash.replace(/^#/, '');
   return NAV.some((n) => n.id === h) || EXTRA.includes(h) ? h : 'tong-quan';
@@ -443,7 +444,7 @@ export function App() {
         <button className="icon-btn menu-btn" onClick={() => setMenu(!menu)} aria-label="Mở menu" aria-expanded={menu}>
           <Icon name={menu ? 'x' : 'menu'} />
         </button>
-        <span className="brand-sm">Ôn thi trắc nghiệm</span>
+        <span className="brand-sm">yuplanha</span>
         <button className="icon-btn" onClick={theme.toggle} aria-label={theme.effective === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'} data-testid="theme-toggle">
           <Icon name={theme.effective === 'dark' ? 'sun' : 'moon'} />
         </button>
@@ -454,7 +455,8 @@ export function App() {
             <Icon name="check" size={18} />
           </span>
           <div>
-            <strong>Ôn thi trắc nghiệm</strong>
+            <strong className="brand-name">yuplanha</strong>
+            <span className="brand-tag">Ôn thi trắc nghiệm</span>
             <span className="small muted" data-testid="sync-status" title={sync.message}>
               {sync.status === 'ok' ? 'Đã kết nối Supabase – Dữ liệu đồng bộ trên cloud' : sync.status === 'checking' ? 'Đang kiểm tra kết nối Supabase…' : sync.status === 'error' ? 'Không thể đồng bộ dữ liệu' : 'Đang sử dụng dữ liệu cục bộ'}
             </span>
@@ -465,7 +467,7 @@ export function App() {
         </div>
         <nav aria-label="Điều hướng chính">
           <ul>
-            {NAV.map((n) => (
+            {(cs.configured && isAdmin ? [...NAV, { id: 'duyet-tai-lieu', label: 'Duyệt tài liệu cộng đồng', icon: 'check' as IconName }] : NAV).map((n) => (
               <li key={n.id}>
                 <button className={`nav-item ${page === n.id ? 'on' : ''}`} onClick={() => go(n.id)} aria-current={page === n.id ? 'page' : undefined} data-nav={n.id}>
                   <Icon name={n.icon} size={17} />
@@ -527,7 +529,9 @@ export function App() {
             onDiscard={setDiscarding}
           />
         ) : page === 'tai-lieu' ? (
-          <DrivePage key={cs.signedIn ? 'cloud' : 'local'} toast={toast.show} repo={driveRepo} source={cs.signedIn ? 'cloud' : 'local'} />
+          <DrivePage key={cs.configured ? 'cloud' : 'local'} toast={toast.show} repo={driveRepo} source={cs.configured ? 'cloud' : 'local'} />
+        ) : page === 'duyet-tai-lieu' && cs.configured && isAdmin ? (
+          <ReviewPage toast={toast.show} onChanged={() => undefined} />
         ) : page === 'dam-may' ? (
           <CloudPage banks={banks} toast={toast.show} onGo={go} onChanged={() => refresh()} />
         ) : page === 'huong-dan' ? (
@@ -650,6 +654,7 @@ export function App() {
           <DataPage banks={banks} activeId={activeId} onChanged={dataChanged} toast={toast.show} />
         )}
       </main>
+      <footer className="app-footer"><span><strong>yuplanha</strong> · Learn Together. Grow Together.</span><span>Ôn thi trắc nghiệm và thư viện tài liệu cộng đồng</span></footer>
 
       {importFile && (
         <ImportDialog

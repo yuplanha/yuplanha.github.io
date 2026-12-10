@@ -160,10 +160,10 @@ await step('tải lại trang: ngân hàng vẫn còn', async () => {
 await step('giao diện tối', async () => {
   await page.emulateMedia({ colorScheme: 'light' });
   const light = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  assert.equal(light, 'rgb(241, 245, 246)');
+  assert.equal(light, 'rgb(251, 250, 243)');
   await page.click('.theme-btn');
   assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'dark');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(13, 26, 29)');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(21, 27, 13)');
   await page.waitForTimeout(400); // chờ hiệu ứng chuyển màu kết thúc
   await page.screenshot({ path: path.join(SHOTS, '07-giao-dien-toi.png') });
   await page.reload(); // lưu lựa chọn
