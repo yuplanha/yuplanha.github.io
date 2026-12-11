@@ -53,3 +53,7 @@ Settings → Branches (hoặc đổi nhánh mặc định) hoặc đơn giản: 
 - Dự án dùng **esbuild** (đã kiểm thử đầy đủ) thay vì Vite, vì môi trường làm việc không có mạng để cài và kiểm thử Vite; kết quả triển khai giống nhau (thư mục `dist`, đường dẫn gốc `/`). Có thể chuyển sang Vite sau khi có môi trường kiểm thử.
 - Lần chạy đầu chưa có `package-lock.json` nên quy trình dùng `npm install`; từ khi bạn commit file `package-lock.json` thì tự chuyển sang `npm ci`.
 - Không có khóa bí mật nào trong repository. Project URL + Publishable key là thông tin công khai, được bảo vệ bởi RLS ở Supabase.
+
+
+## Lưu ý: cấu hình Supabase đã bị khóa
+Trang web không còn ô nhập Project URL / Publishable key. Kết nối chỉ lấy từ hai biến `SUPABASE_URL` và `SUPABASE_PUBLISHABLE_KEY` (Settings → Secrets and variables → Actions → tab Variables). Muốn đổi dự án Supabase: sửa hai biến đó rồi chạy lại workflow.

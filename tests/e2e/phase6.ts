@@ -56,34 +56,36 @@ const login = async (p: Page, email: string, pw: string) => {
   await p.click('[data-testid=cloud-login]');
 };
 
+const seed = async (p: Page, url: string, key: string) => {
+  await p.evaluate(([u, k]) => localStorage.setItem('cloudConfig', JSON.stringify({ url: u, key: k })), [url, key]);
+  await p.reload();
+};
+
 console.log('E2E Giai đoạn 6 (Supabase giả):', URL);
 const A = await newCtx();
 const page = A.page;
 await page.goto(URL);
 
-await step('chưa cấu hình: vẫn dùng cục bộ với công tắc vai trò; trang Kết nối có hướng dẫn', async () => {
+await step('chưa cấu hình: vẫn dùng cục bộ; không có trang/biểu mẫu nhập cấu hình cho ai', async () => {
   assert.equal(await page.locator('[data-testid=role-select]').count(), 1);
-  await page.click('[data-nav=dam-may]');
-  await page.waitForSelector('[data-testid=cloud-page]');
-  assert.match(await page.locator('[data-testid=cloud-status]').innerText(), /Chưa kết nối/);
-  assert.match(await page.locator('[data-testid=cloud-page]').innerText(), /Publishable key/);
+  assert.equal(await page.locator('[data-nav=dam-may]').count(), 0);
+  await page.evaluate(() => { location.hash = '#dang-nhap'; });
+  await page.waitForSelector('text=chưa được kết nối');
+  assert.equal(await page.locator('#cloud-url').count(), 0);
+  await page.evaluate(() => { location.hash = '#tong-quan'; });
 });
 
-await step('từ chối khóa bí mật và URL sai; chấp nhận khóa công khai', async () => {
-  await page.fill('#cloud-url', PROJECT);
-  await page.fill('#cloud-key', 'sb_secret_abcdefghijklmnopqrstuvwxyz');
-  await page.click('[data-testid=cloud-save]');
-  assert.match(await page.locator('[data-testid=cfg-err]').innerText(), /BÍ MẬT/);
-  await page.fill('#cloud-url', 'https://supabase.com/dashboard/project/x');
-  await page.fill('#cloud-key', KEY);
-  await page.click('[data-testid=cloud-save]');
-  assert.match(await page.locator('[data-testid=cfg-err]').innerText(), /supabase\.co/);
-  await page.fill('#cloud-url', PROJECT);
-  await page.click('[data-testid=cloud-save]');
+await step('khóa bí mật bị từ chối khi nạp; khóa công khai được nhận; không còn ô nhập URL/Key', async () => {
+  await seed(page, PROJECT, 'sb_secret_abcdefghijklmnopqrstuvwxyz');
+  assert.equal(await page.locator('[data-testid=role-select]').count(), 1); // vẫn cục bộ
+  await seed(page, PROJECT, KEY);
+  await page.waitForSelector('[data-testid=guest-login]');
+  assert.equal(await page.locator('[data-testid=role-select]').count(), 0);
+  await page.click('[data-testid=guest-login]');
   await page.waitForSelector('#cloud-email');
-  assert.equal(await page.locator('[data-testid=role-select]').count(), 0); // công tắc cục bộ biến mất
-  const stored = await page.evaluate(() => localStorage.getItem('cloudConfig') ?? '');
-  assert.ok(!/secret|service_role/i.test(stored));
+  assert.equal(await page.locator('#cloud-url').count(), 0);
+  assert.equal(await page.locator('#cloud-key').count(), 0);
+  assert.equal(await page.locator('[data-testid=cloud-save]').count(), 0);
 });
 
 await step('sai mật khẩu báo rõ; người dùng thường đăng nhập: vai trò User, không import/xóa/thay thế được', async () => {
@@ -93,12 +95,13 @@ await step('sai mật khẩu báo rõ; người dùng thường đăng nhập: v
   await page.waitForSelector('[data-testid=cloud-signout]');
   await page.waitForFunction(() => document.querySelector('[data-testid=cloud-role]')?.textContent?.trim() === 'Người dùng');
   assert.match(await page.locator('[data-testid=role-badge]').innerText(), /Người dùng/);
-  assert.match(await page.locator('[data-testid=push-panel]').innerText(), /Chỉ Admin/);
-  await page.click('[data-testid=cloud-diag]');
-  await page.waitForSelector('[data-testid=diag-list]');
-  const t = await page.locator('[data-testid=diag-list]').innerText();
-  assert.match(t, /người dùng thường/);
-  assert.equal(await page.locator('[data-testid=diag-list] >> text=Lỗi').count(), 0);
+  // người dùng thường: không thấy mục Kết nối hệ thống; gõ thẳng địa chỉ thì bị đưa về trang chính
+  assert.equal(await page.locator('[data-nav=dam-may]').count(), 0);
+  await page.evaluate(() => { location.hash = '#dam-may'; });
+  await page.waitForSelector('[data-testid=welcome]');
+  assert.equal(await page.locator('#cloud-key').count(), 0);
+  await page.click('[data-testid=account-btn]');
+  await page.waitForSelector('[data-testid=cloud-signout]');
 });
 
 await step('đăng xuất rồi đăng nhập Admin: máy chủ xác nhận Admin; chẩn đoán đạt', async () => {
@@ -108,9 +111,15 @@ await step('đăng xuất rồi đăng nhập Admin: máy chủ xác nhận Admi
   await login(page, 'admin@x.vn', 'matkhau1');
   await page.waitForSelector('[data-testid=cloud-signout]');
   await page.waitForFunction(() => document.querySelector('[data-testid=cloud-role]')?.textContent?.trim() === 'Admin');
+  await page.click('[data-nav=dam-may]');
+  await page.waitForSelector('[data-testid=system-status]');
+  await page.click('[data-testid=sys-check]');
+  await page.waitForFunction(() => /Hoạt động/.test(document.querySelector('[data-testid=system-status]')?.textContent ?? ''), null, { timeout: 20000 });
+  assert.match(await page.locator('[data-testid=sys-host]').innerText(), /supabase\.co/);
   await page.click('[data-testid=cloud-diag]');
   await page.waitForSelector('[data-testid=diag-list]');
   assert.match(await page.locator('[data-testid=diag-list]').innerText(), /Đúng: bạn là Admin/);
+  assert.equal(await page.locator('#cloud-key').count(), 0);
   await page.screenshot({ path: path.join(SHOTS, '30-ket-noi-supabase.png'), fullPage: true });
 });
 
@@ -171,10 +180,8 @@ const p2 = B.page;
 await p2.goto(URL);
 
 await step('thiết bị khác: người dùng đăng nhập thấy chỉ tài liệu công khai, không có nút quản trị', async () => {
-  await p2.click('[data-nav=dam-may]');
-  await p2.fill('#cloud-url', PROJECT);
-  await p2.fill('#cloud-key', KEY);
-  await p2.click('[data-testid=cloud-save]');
+  await seed(p2, PROJECT, KEY);
+  await p2.click('[data-testid=guest-login]');
   await login(p2, 'user@x.vn', 'matkhau2');
   await p2.waitForSelector('[data-testid=cloud-signout]');
   await p2.click('[data-nav=tai-lieu]');
@@ -262,7 +269,7 @@ await A2.ctx.addInitScript(([u, k]) => { try { localStorage.setItem('cloudConfig
 await A2.page.goto(URL);
 await step('Admin thấy trang duyệt, duyệt tài liệu → xuất hiện trong thư viện công khai', async () => {
   const a = A2.page;
-  await a.click('[data-nav=dam-may]');
+  await a.click('[data-testid=guest-login]');
   await login(a, 'admin@x.vn', 'matkhau1');
   await a.waitForSelector('[data-nav=duyet-tai-lieu]');
   await a.click('[data-nav=duyet-tai-lieu]');

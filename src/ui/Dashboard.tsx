@@ -73,8 +73,8 @@ export function Dashboard({
               <div>
                 <strong>Bạn muốn lưu tiến độ học tập và đồng bộ giữa các thiết bị?</strong>
                 <div className="row-end" style={{ justifyContent: 'flex-start', gap: 8, marginTop: 6 }}>
-                  <button className="btn small primary" onClick={() => onGo('dam-may')}>Đăng nhập</button>
-                  <button className="btn small" onClick={() => onGo('dam-may')}>Đăng ký</button>
+                  <button className="btn small primary" onClick={() => onGo('dang-nhap')}>Đăng nhập</button>
+                  <button className="btn small" onClick={() => onGo('dang-nhap')}>Đăng ký</button>
                   <button className="btn small" onClick={() => setGuestOk(true)}>Không cần tài khoản? Tiếp tục với tư cách khách.</button>
                 </div>
                 <p className="muted small">Tiến độ của khách chỉ lưu tạm trên thiết bị này, chưa đồng bộ giữa các thiết bị.</p>

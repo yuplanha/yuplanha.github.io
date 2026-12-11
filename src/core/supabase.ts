@@ -133,7 +133,9 @@ export class Cloud {
   ) {
     this.cfg = defaults;
     try {
-      const c = this.store.getItem(CFG_KEY);
+      // Cấu hình chính thức đã dựng sẵn (biến môi trường lúc build) thì KHÓA: bỏ qua mọi cấu hình lưu trong trình duyệt.
+      if (this.defaults) this.store.removeItem(CFG_KEY);
+      const c = this.defaults ? null : this.store.getItem(CFG_KEY);
       if (c) {
         const p = JSON.parse(c) as CloudConfig;
         const v = parseConfig(p.url, p.key); // kiểm tra lại mỗi lần nạp
@@ -168,6 +170,7 @@ export class Cloud {
   usingBuiltIn = () => !!this.defaults && this.cfg?.url === this.defaults.url && this.cfg?.key === this.defaults.key;
 
   setConfig(c: CloudConfig | null) {
+    if (this.defaults) return; // đã khóa theo cấu hình dựng sẵn: không ai đổi được từ trình duyệt
     this.cfg = c ?? this.defaults;
     this.session = null;
     this.role = null;

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Badge } from './common';
 import { Icon } from './icons';
-import { cloud, parseConfig, CloudError } from '../core/supabase';
-import { useCloud } from './cloudHook';
+import { cloud, CloudError } from '../core/supabase';
+import { useCloud, useSyncState } from './cloudHook';
 import { RemoteBankRepository, RemoteDriveRepository, BankSummary } from '../core/repos';
 import { downloadBank, uploadBank } from '../core/cloudSync';
 import { driveList, localPort } from '../core/db';
@@ -10,12 +10,9 @@ import type { BankMeta } from '../core/types';
 
 type Check = { name: string; ok: boolean; detail: string };
 
-export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]; toast: (m: string) => void; onGo: (id: string) => void; onChanged: () => void }) {
+export function CloudPage({ mode, banks, toast, onGo, onChanged, onRecheck }: { mode: 'login' | 'system'; banks: BankMeta[]; toast: (m: string) => void; onGo: (id: string) => void; onChanged: () => void; onRecheck: () => Promise<void> }) {
   const cs = useCloud();
-  const cfg = cloud.getConfig();
-  const [url, setUrl] = useState(cfg?.url ?? '');
-  const [key, setKey] = useState('');
-  const [cfgErr, setCfgErr] = useState('');
+  const sync = useSyncState();
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
   const [authMsg, setAuthMsg] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
@@ -40,15 +37,6 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
     } finally {
       setBusy('');
     }
-  };
-
-  const saveConfig = () => {
-    const p = parseConfig(url, key);
-    if (!p.ok) return setCfgErr(p.error);
-    setCfgErr('');
-    cloud.setConfig(p.config);
-    setKey('');
-    toast('Đã lưu cấu hình. Bây giờ hãy đăng nhập ở Bước 2.');
   };
 
   const auth = (mode: 'in' | 'up') =>
@@ -84,7 +72,7 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
         return 'Máy chủ phản hồi.';
       });
       await step('Đã đăng nhập', async () => {
-        if (!cs.signedIn) throw new CloudError('Chưa đăng nhập (Bước 2).');
+        if (!cs.signedIn) throw new CloudError('Chưa đăng nhập.');
         return cs.email;
       });
       await step('Đọc hồ sơ vai trò (bảng profiles)', async () => {
@@ -143,41 +131,31 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
     <div className="page" data-testid="cloud-page">
       <section className="hero">
         <div>
-          <p className="eyebrow">Đám mây</p>
-          <h1>KẾT NỐI SUPABASE</h1>
-          <p className="muted lead">Làm lần lượt từng bước. Ứng dụng chỉ dùng khóa công khai; không bao giờ cần khóa bí mật (Service Role).</p>
+          <p className="eyebrow">{mode === 'login' ? 'Tài khoản' : 'Quản trị'}</p>
+          <h1>{mode === 'login' ? 'Đăng nhập (tùy chọn)' : 'KẾT NỐI HỆ THỐNG'}</h1>
+          <p className="muted lead">{mode === 'login' ? 'Không cần tài khoản để xem và luyện tập. Đăng nhập để lưu tiến độ và dùng trên nhiều thiết bị.' : 'Trang chỉ đọc dành cho Admin. Cấu hình kết nối do chủ website đặt khi triển khai, không thể đổi từ trình duyệt.'}</p>
         </div>
         <div className="hero-actions" data-testid="cloud-status">
-          {!cs.configured ? <Badge tone="warn">Chưa kết nối</Badge> : !cs.signedIn ? <Badge tone="info">Đã kết nối, chưa đăng nhập</Badge> : <Badge tone={cs.role === 'admin' ? 'good' : 'accent'}>{cs.email} · {cs.role === 'admin' ? 'Admin' : 'Người dùng'}</Badge>}
+          {!cs.configured ? <Badge tone="warn">Chưa kết nối</Badge> : !cs.signedIn ? <Badge tone="info">Khách</Badge> : <Badge tone={cs.role === 'admin' ? 'good' : 'accent'}>{cs.email} · {cs.role === 'admin' ? 'Admin' : 'Người dùng'}</Badge>}
         </div>
       </section>
 
-      {cloud.usingBuiltIn() && (
-        <p className="callout good small" data-testid="builtin-note"><Icon name="check" /> Website này đã được cấu hình sẵn với dự án Supabase của chủ website. Bạn chỉ cần đăng nhập ở Bước 2.</p>
+      {mode === 'system' && (
+        <section className="panel" data-testid="system-status">
+          <h3>Trạng thái kết nối</h3>
+          <ul className="issue-list">
+            <li><Badge tone={cs.configured ? 'good' : 'bad'}>{cs.configured ? 'Đã kết nối' : 'Chưa cấu hình'}</Badge><span style={{ flex: 1 }}>Supabase Project<span className="muted small" style={{ display: 'block' }} data-testid="sys-host">{cloud.getConfig() ? new URL(cloud.getConfig()!.url).hostname : 'Website được dựng không kèm biến SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY'}</span></span></li>
+            <li><Badge tone={sync.status === 'ok' ? 'good' : sync.status === 'error' ? 'bad' : 'warn'}>{sync.status === 'ok' ? 'Hoạt động' : sync.status === 'error' ? 'Lỗi' : 'Đang kiểm tra'}</Badge><span style={{ flex: 1 }}>Trạng thái Database<span className="muted small" style={{ display: 'block' }}>{sync.status === 'error' ? sync.message : 'Đã truy vấn thành công.'}</span></span></li>
+            <li><Badge tone={sync.status === 'ok' ? 'good' : sync.status === 'error' ? 'bad' : 'warn'}>{sync.status === 'ok' ? 'Bình thường' : sync.status === 'error' ? 'Không đồng bộ được' : 'Đang đồng bộ'}</Badge><span style={{ flex: 1 }}>Trạng thái đồng bộ<span className="muted small" style={{ display: 'block' }}>{sync.message}</span></span></li>
+            <li><span style={{ flex: 1 }}>Thời điểm kiểm tra gần nhất<span className="muted small" style={{ display: 'block' }} data-testid="sys-time">{sync.at ? new Date(sync.at).toLocaleString('vi-VN') : 'Chưa kiểm tra'}</span></span></li>
+          </ul>
+          <button className="btn primary" disabled={busy === 'diag'} data-testid="sys-check" onClick={() => { void onRecheck(); void diagnose(); }}>Kiểm tra kết nối</button>
+        </section>
       )}
-      <section className="panel" hidden={cloud.usingBuiltIn()}>
-        <h3>Bước 1. Dán Project URL và Publishable key</h3>
-        <ol className="notes">
-          <li>Mở <strong>supabase.com/dashboard</strong> và bấm vào dự án của bạn.</li>
-          <li><strong>Project URL</strong>: bấm nút <strong>Connect</strong> ở thanh trên cùng (hoặc vào <strong>Project Settings → Data API</strong>) và bấm biểu tượng sao chép cạnh dòng <em>Project URL</em>. Dạng: <code>https://abcdxyz.supabase.co</code>.</li>
-          <li><strong>Publishable key</strong>: vào <strong>Project Settings → API Keys</strong>, tìm dòng <em>Publishable key</em> (bắt đầu bằng <code>sb_publishable_</code>) và bấm sao chép. Dự án cũ: tab <em>Legacy API Keys</em>, khóa <em>anon public</em>.</li>
-          <li>Dán vào hai ô dưới đây rồi bấm Lưu. <strong>Không</strong> dán khóa <em>secret</em> hay <em>service_role</em>; ứng dụng sẽ từ chối.</li>
-        </ol>
-        <p className="muted small">Giao diện Supabase đôi khi đổi vị trí nút; nếu không thấy, hãy tìm chữ "API Keys" hoặc "Project URL".</p>
-        <div className="form-grid one">
-          <label>Project URL<input id="cloud-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://abcdxyz.supabase.co" /></label>
-          <label>Publishable key<input id="cloud-key" type="text" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={cfg ? '(đã lưu, dán lại nếu muốn đổi)' : 'sb_publishable_…'} /></label>
-        </div>
-        {cfgErr && <p className="callout bad small" data-testid="cfg-err">{cfgErr}</p>}
-        <div className="row-end" style={{ justifyContent: 'flex-start', marginTop: 8 }}>
-          <button className="btn primary" onClick={saveConfig} data-testid="cloud-save">Lưu cấu hình</button>
-          {cs.configured && !cloud.usingBuiltIn() && <button className="btn" onClick={() => { cloud.setConfig(null); setUrl(''); toast('Đã ngắt kết nối. Dữ liệu trong máy không bị ảnh hưởng.'); }} data-testid="cloud-disconnect">Ngắt kết nối</button>}
-        </div>
-      </section>
 
-      {cs.configured && (
+      {mode === 'login' && cs.configured && (
         <section className="panel">
-          <h3>Bước 2. Đăng nhập</h3>
+          <h3>Đăng nhập hoặc đăng ký</h3>
           {cs.signedIn ? (
             <>
               <p>Đang đăng nhập: <strong>{cs.email}</strong> · vai trò do máy chủ xác nhận: <strong data-testid="cloud-role">{cs.role === 'admin' ? 'Admin' : cs.role === 'user' ? 'Người dùng' : 'đang kiểm tra…'}</strong></p>
@@ -208,9 +186,9 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
         </section>
       )}
 
-      {cs.configured && (
+      {mode === 'system' && isAdmin && (
         <section className="panel">
-          <h3>Bước 3. Kiểm tra kết nối và quyền</h3>
+          <h3>Chẩn đoán chi tiết</h3>
           <button className="btn" onClick={diagnose} disabled={busy === 'diag'} data-testid="cloud-diag">Chạy kiểm tra</button>
           {checks && (
             <ul className="issue-list" data-testid="diag-list">
@@ -222,9 +200,9 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
         </section>
       )}
 
-      {cs.signedIn && (
+      {mode === 'system' && isAdmin && (
         <section className="panel">
-          <h3>Bước 4. Sao lưu dữ liệu hiện tại (làm trước khi đẩy lên)</h3>
+          <h3>Sao lưu dữ liệu hiện tại (làm trước khi đẩy lên)</h3>
           <p className="muted small">Việc đẩy lên chỉ THÊM dữ liệu và không xóa gì trong máy, nhưng hãy giữ một bản sao lưu cho chắc.</p>
           <div className="row-end" style={{ justifyContent: 'flex-start' }}>
             <button className="btn" onClick={() => onGo('du-lieu')}>Mở trang Quản lý dữ liệu để tải sao lưu</button>
@@ -233,9 +211,9 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
         </section>
       )}
 
-      {cs.signedIn && (
+      {mode === 'system' && isAdmin && (
         <section className="panel" data-testid="push-panel">
-          <h3>Bước 5. Đẩy ngân hàng câu hỏi và tài liệu Drive lên Supabase (Admin)</h3>
+          <h3>Đẩy ngân hàng câu hỏi và tài liệu Drive lên Supabase (Admin)</h3>
           {!isAdmin ? (
             <p className="callout warn small"><Icon name="lock" /> Chỉ Admin được đẩy dữ liệu lên. Tài khoản này là người dùng thường.</p>
           ) : (
@@ -252,16 +230,16 @@ export function CloudPage({ banks, toast, onGo, onChanged }: { banks: BankMeta[]
                 </ul>
               )}
               <button className="btn small" disabled={!backedUp || !!busy} onClick={pushDrive} data-testid="push-drive">Đẩy tài liệu Drive trong máy lên Supabase</button>
-              {!backedUp && <p className="muted small">Hãy tick xác nhận đã sao lưu ở Bước 4 để mở khóa các nút này.</p>}
+              {!backedUp && <p className="muted small">Hãy tick xác nhận đã sao lưu ở mục sao lưu để mở khóa các nút này.</p>}
             </>
           )}
           {progress && <p className="small" data-testid="push-progress">{progress}</p>}
         </section>
       )}
 
-      {cs.signedIn && (
+      {mode === 'system' && isAdmin && (
         <section className="panel" data-testid="pull-panel">
-          <h3>Bước 6. Tải ngân hàng từ Supabase về máy này (mọi tài khoản)</h3>
+          <h3>Ngân hàng trên Supabase</h3>
           <p className="muted small">Dùng để có cùng bộ câu hỏi trên thiết bị khác. Ngân hàng được tải thành bản MỚI trong máy, không ghi đè ngân hàng sẵn có.</p>
           <button className="btn" onClick={loadRemote} disabled={busy === 'remote'} data-testid="remote-list">Xem ngân hàng trên Supabase</button>
           {remote && (remote.length === 0 ? <p className="muted small">Trên Supabase chưa có ngân hàng nào.</p> : (

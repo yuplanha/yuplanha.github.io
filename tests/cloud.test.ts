@@ -247,16 +247,23 @@ test('tải ngân hàng về máy khác: đủ câu, cùng uid; tải lần hai 
   assert.equal(lp2.banks.size, 2);
 });
 
-test('cấu hình dựng sẵn: tự kết nối; ghi đè được; ngắt kết nối quay về cấu hình dựng sẵn', () => {
+test('cấu hình dựng sẵn bị KHÓA: tự kết nối, không ghi đè được từ trình duyệt, cấu hình lưu sẵn bị bỏ qua và xóa', () => {
   const def = { url: URL_, key: KEY };
   const c = new Cloud(undefined, mem(), undefined, def);
   assert.equal(c.getState().configured, true);
   assert.equal(c.usingBuiltIn(), true);
-  c.setConfig({ url: 'https://zzzzzzzzzzzzzzzzzzzz.supabase.co', key: KEY });
-  assert.equal(c.usingBuiltIn(), false);
+  c.setConfig({ url: 'https://zzzzzzzzzzzzzzzzzzzz.supabase.co', key: KEY }); // thử ghi đè: bị bỏ qua
+  assert.equal(c.usingBuiltIn(), true);
+  assert.equal(c.getConfig()!.url, URL_);
   c.setConfig(null);
   assert.equal(c.usingBuiltIn(), true);
   assert.equal(new Cloud(undefined, mem()).getState().configured, false);
+  // trình duyệt đã lưu sẵn cấu hình khác (do bản cũ cho nhập tay) → bị bỏ qua và xóa
+  const st = mem();
+  st.setItem('cloudConfig', JSON.stringify({ url: 'https://zzzzzzzzzzzzzzzzzzzz.supabase.co', key: KEY }));
+  const c2 = new Cloud(undefined, st, undefined, def);
+  assert.equal(c2.getConfig()!.url, URL_);
+  assert.equal(st.getItem('cloudConfig'), null);
 });
 
 test('truy cập công khai: khách thấy ngân hàng đã công khai, KHÔNG có đáp án; đáp án chỉ lấy qua reveal; khách không ghi/đọc dữ liệu riêng', async () => {

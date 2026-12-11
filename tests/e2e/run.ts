@@ -54,7 +54,7 @@ await page.goto(URL);
 await step('mở trang: trạng thái rỗng, điều hướng tiếng Việt', async () => {
   await page.waitForSelector('[data-testid=upload-zone]');
   assert.match(await text('h1'), /Bắt đầu/);
-  assert.equal(await page.locator('.nav-item').count(), 11);
+  assert.equal(await page.locator('.nav-item').count(), 10);
   await page.screenshot({ path: path.join(SHOTS, '01-trang-rong.png') });
 });
 

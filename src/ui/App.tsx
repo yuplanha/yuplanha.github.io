@@ -78,7 +78,6 @@ const NAV: NavItem[] = [
   { id: 'da-sai', label: 'Câu hỏi đã làm sai', icon: 'xCircle' },
   { id: 'thong-ke', label: 'Lịch sử và thống kê', icon: 'bars' },
   { id: 'du-lieu', label: 'Quản lý dữ liệu', icon: 'download' },
-  { id: 'dam-may', label: 'Kết nối Supabase', icon: 'database' },
 ];
 
 const safeGet = (k: string) => {
@@ -110,11 +109,19 @@ function useTheme() {
   return { theme, toggle: () => setTheme(effective() === 'dark' ? 'light' : 'dark'), effective: effective() };
 }
 
-const EXTRA = ['lam-bai', 'ket-qua', 'duyet-tai-lieu'];
+const EXTRA = ['lam-bai', 'ket-qua', 'duyet-tai-lieu', 'dam-may', 'dang-nhap'];
 const pageFromHash = () => {
   const h = location.hash.replace(/^#/, '');
   return NAV.some((n) => n.id === h) || EXTRA.includes(h) ? h : 'tong-quan';
 };
+
+function AdminGate({ waiting, onDeny }: { waiting: boolean; onDeny: () => void }) {
+  useEffect(() => {
+    if (!waiting) onDeny();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+  return <div className="page"><p className="muted" data-testid="gate">{waiting ? 'Đang kiểm tra quyền…' : 'Đang chuyển về trang chính…'}</p></div>;
+}
 
 export function App() {
   const [page, setPage] = useState(pageFromHash);
@@ -468,7 +475,7 @@ export function App() {
         </div>
         <nav aria-label="Điều hướng chính">
           <ul>
-            {(cs.configured && isAdmin ? [...NAV, { id: 'duyet-tai-lieu', label: 'Duyệt tài liệu cộng đồng', icon: 'check' as IconName }] : NAV).map((n) => (
+            {(cs.configured && isAdmin ? [...NAV, { id: 'dam-may', label: 'Kết nối hệ thống', icon: 'database' as IconName }, { id: 'duyet-tai-lieu', label: 'Duyệt tài liệu cộng đồng', icon: 'check' as IconName }] : NAV).map((n) => (
               <li key={n.id}>
                 <button className={`nav-item ${page === n.id ? 'on' : ''}`} onClick={() => go(n.id)} aria-current={page === n.id ? 'page' : undefined} data-nav={n.id}>
                   <Icon name={n.icon} size={17} />
@@ -480,7 +487,7 @@ export function App() {
         </nav>
         {serverRole ? (
           <div className="role-switch small" data-testid="role-badge" title="Vai trò do Supabase xác nhận">
-            {cs.signedIn ? <>{cs.email}<br />Vai trò: <strong>{isAdmin ? 'Admin' : 'Người dùng'}</strong></> : <>Bạn đang dùng với tư cách <strong>khách</strong>.<br /><span className="muted">Muốn lưu tiến độ và đồng bộ giữa các thiết bị?</span><br /><button className="btn small" onClick={() => go('dam-may')} data-testid="guest-login">Đăng nhập / Đăng ký</button></>}
+            {cs.signedIn ? <>{cs.email}<br />Vai trò: <strong>{isAdmin ? 'Admin' : 'Người dùng'}</strong><br /><button className="btn small" onClick={() => go('dang-nhap')} data-testid="account-btn">Tài khoản / Đăng xuất</button></> : <>Bạn đang dùng với tư cách <strong>khách</strong>.<br /><span className="muted">Muốn lưu tiến độ và đồng bộ giữa các thiết bị?</span><br /><button className="btn small" onClick={() => go('dang-nhap')} data-testid="guest-login">Đăng nhập / Đăng ký</button></>}
           </div>
         ) : (
           <label className="role-switch small" title="Chưa kết nối Supabase: đây chỉ là công tắc tiện lợi trong máy, không phải bảo mật.">
@@ -531,10 +538,16 @@ export function App() {
           />
         ) : page === 'tai-lieu' ? (
           <DrivePage key={cs.configured ? 'cloud' : 'local'} toast={toast.show} repo={driveRepo} source={cs.configured ? 'cloud' : 'local'} />
-        ) : page === 'duyet-tai-lieu' && cs.configured && isAdmin ? (
-          <ReviewPage toast={toast.show} onChanged={() => undefined} />
+        ) : page === 'duyet-tai-lieu' ? (
+          cs.configured && isAdmin ? <ReviewPage toast={toast.show} onChanged={() => undefined} /> : <AdminGate waiting={cs.signedIn && cs.role === null} onDeny={() => { toast.show('Trang này chỉ dành cho Admin.'); go('tong-quan'); }} />
+        ) : page === 'dang-nhap' ? (
+          cs.configured ? <CloudPage mode="login" banks={banks} toast={toast.show} onGo={go} onChanged={() => refresh()} onRecheck={syncNow} /> : <div className="page"><p className="callout warn">Website chưa được kết nối với hệ thống dùng chung nên chưa có đăng nhập.</p></div>
         ) : page === 'dam-may' ? (
-          <CloudPage banks={banks} toast={toast.show} onGo={go} onChanged={() => refresh()} />
+          cs.configured && isAdmin ? (
+            <CloudPage mode="system" banks={banks} toast={toast.show} onGo={go} onChanged={() => refresh()} onRecheck={syncNow} />
+          ) : (
+            <AdminGate waiting={cs.signedIn && cs.role === null} onDeny={() => { toast.show('Trang này chỉ dành cho Admin.'); go('tong-quan'); }} />
+          )
         ) : page === 'huong-dan' ? (
           <Tutorial
             onStart={() => {
