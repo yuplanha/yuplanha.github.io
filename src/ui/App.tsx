@@ -15,11 +15,14 @@ import { ReviewPage } from './ReviewPage';
 import { CloudPage } from './CloudPage';
 import { useCloud, useSyncState, setSyncState } from './cloudHook';
 import { applyReveal, RemoteBankRepository } from '../core/repos';
-import { replaceRemote, syncFromCloud, uploadBank } from '../core/cloudSync';
+import { openSharedBank, pruneRevokedShared, replaceRemote, syncFromCloud, uploadBank } from '../core/cloudSync';
+import { SharingRepository, tokenFromHash } from '../core/sharing';
+import { SharePanel } from './SharePanel';
+import { ContributionsPage } from './ContributionsPage';
 import { RemoteDriveRepository } from '../core/repos';
 import { cloud } from '../core/supabase';
-import { getBankMeta, localDriveRepo, localPort } from '../core/db';
-import { ADMIN_ONLY_MSG, useRole } from './role';
+import { getBankMeta, localDriveRepo, localPort, setBankOwner } from '../core/db';
+import { ADMIN_ONLY_MSG, SIGNIN_MSG, useRole, usePerms } from './role';
 import { ResultView } from './ResultView';
 import { Runner } from './Runner';
 import { TopicManager } from './TopicManager';
@@ -109,7 +112,7 @@ function useTheme() {
   return { theme, toggle: () => setTheme(effective() === 'dark' ? 'light' : 'dark'), effective: effective() };
 }
 
-const EXTRA = ['lam-bai', 'ket-qua', 'duyet-tai-lieu', 'dam-may', 'dang-nhap'];
+const EXTRA = ['lam-bai', 'ket-qua', 'duyet-tai-lieu', 'dong-gop', 'dam-may', 'dang-nhap'];
 const pageFromHash = () => {
   const h = location.hash.replace(/^#/, '');
   return NAV.some((n) => n.id === h) || EXTRA.includes(h) ? h : 'tong-quan';
@@ -138,6 +141,7 @@ export function App() {
   const [importFocus, setImportFocus] = useState(0);
   const { role, isAdmin, setRole, serverRole } = useRole();
   const cs = useCloud();
+  const perms = usePerms();
   const sync = useSyncState();
   const driveRepo = useMemo(() => (cs.configured ? new RemoteDriveRepository(cloud) : localDriveRepo), [cs.configured]);
   const [topicsOpen, setTopicsOpen] = useState(false);
@@ -172,7 +176,9 @@ export function App() {
   };
 
   const refresh = useCallback(async (prefer?: string) => {
-    const list = await listBanks();
+    const st = cloud.getState();
+    // Ngân hàng cá nhân của người khác (cùng trình duyệt) không hiển thị
+    const list = (await listBanks()).filter((b) => !b.ownerId || (st.signedIn && b.ownerId === st.userId));
     setBanks(list);
     setActiveId((cur) => {
       const want = prefer ?? cur;
@@ -195,6 +201,7 @@ export function App() {
     setSyncState({ status: 'checking' });
     try {
       const r = await syncFromCloud(localPort, new RemoteBankRepository(cloud), isAdmin);
+      await pruneRevokedShared(localPort, new SharingRepository(cloud)).catch(() => []);
       await refresh();
       setDataVersion((v) => v + 1);
       setSyncState({ status: 'ok', message: `${r.remoteBanks} ngân hàng trên cloud${r.downloaded ? `, vừa tải ${r.downloaded}` : ''}${r.updated ? `, cập nhật ${r.updated}` : ''}${r.skipped.length ? `. Bỏ qua: ${r.skipped.join('; ')}` : ''}` });
@@ -209,13 +216,16 @@ export function App() {
 
   // Đáp án của ngân hàng công khai chỉ lấy từ máy chủ khi chấm bài; chỉ giữ trong bộ nhớ.
   const questionsRef = useRef<Question[]>([]);
+  const banksRef = useRef<BankMeta[]>([]);
+  banksRef.current = banks;
   questionsRef.current = questions;
   const revealQs = useCallback(async (ids: string[]): Promise<Map<string, Question>> => {
     const want = new Set(ids);
     const locked = questionsRef.current.filter((q) => want.has(q.id) && q.locked && q.uid);
     const upd = new Map<string, Question>();
     if (!locked.length) return upd;
-    const ans = await new RemoteBankRepository(cloud).reveal(locked.map((q) => q.uid!));
+    const tok = banksRef.current.find((b) => b.id === locked[0].bankId)?.sharedToken;
+    const ans = tok ? await new SharingRepository(cloud).revealShared(tok, locked.map((q) => q.uid!)) : await new RemoteBankRepository(cloud).reveal(locked.map((q) => q.uid!));
     for (const q of locked) {
       const a = ans.get(q.uid!);
       if (a) upd.set(q.id, applyReveal(q, a));
@@ -227,6 +237,33 @@ export function App() {
     if (page !== 'ket-qua' || !current || !questions.some((q) => q.locked)) return;
     void revealQs(current.slots.map((x) => x.qid)).catch(() => {});
   }, [page, current, questions, revealQs]);
+
+  // Mở liên kết chia sẻ dạng #chia-se/<mã>
+  const openedTok = useRef('');
+  useEffect(() => {
+    if (booting) return;
+    const tryOpen = async () => {
+      const tok = tokenFromHash(location.hash);
+      if (!tok || openedTok.current === tok) return;
+      openedTok.current = tok;
+      if (!cloud.getState().configured) { toast.show('Website chưa kết nối hệ thống nên chưa mở được liên kết chia sẻ.'); return go('tong-quan'); }
+      try {
+        const meta = await openSharedBank(tok, localPort, new SharingRepository(cloud));
+        await refresh(meta.id);
+        setDataVersion((v) => v + 1);
+        toast.show(`Đã mở ngân hàng được chia sẻ "${meta.name}" (chỉ xem và làm bài).`);
+        go('ngan-hang');
+      } catch (e) {
+        toast.show(String((e as Error).message ?? e));
+        go('tong-quan');
+      }
+    };
+    void tryOpen();
+    const on = () => { openedTok.current = ''; void tryOpen(); };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booting]);
 
   const active = banks.find((b) => b.id === activeId);
   const bankHasCloud = !!deleting && !!banks.find((b) => b.id === deleting.bank.id)?.remoteId && cs.configured;
@@ -261,8 +298,9 @@ export function App() {
   };
 
   const startImport = (f: File, target?: { mode: 'append' | 'replace'; bankId: string }) => {
-    if (!isAdmin) {
-      toast.show(ADMIN_ONLY_MSG);
+    const tb = target ? banks.find((b) => b.id === target.bankId) : undefined;
+    if (!perms.canCreate || (tb && !perms.canEdit(tb))) {
+      toast.show(cs.configured ? (tb ? 'Bạn không có quyền sửa ngân hàng này.' : SIGNIN_MSG) : ADMIN_ONLY_MSG);
       return;
     }
     setImportTarget(target);
@@ -475,7 +513,7 @@ export function App() {
         </div>
         <nav aria-label="Điều hướng chính">
           <ul>
-            {(cs.configured && isAdmin ? [...NAV, { id: 'dam-may', label: 'Kết nối hệ thống', icon: 'database' as IconName }, { id: 'duyet-tai-lieu', label: 'Duyệt tài liệu cộng đồng', icon: 'check' as IconName }] : NAV).map((n) => (
+            {(cs.configured && isAdmin ? [...NAV, { id: 'dam-may', label: 'Kết nối hệ thống', icon: 'database' as IconName }, { id: 'duyet-tai-lieu', label: 'Duyệt tài liệu cộng đồng', icon: 'check' as IconName }, { id: 'dong-gop', label: 'Quản lý đóng góp cộng đồng', icon: 'check' as IconName }] : NAV).map((n) => (
               <li key={n.id}>
                 <button className={`nav-item ${page === n.id ? 'on' : ''}`} onClick={() => go(n.id)} aria-current={page === n.id ? 'page' : undefined} data-nav={n.id}>
                   <Icon name={n.icon} size={17} />
@@ -540,6 +578,8 @@ export function App() {
           <DrivePage key={cs.configured ? 'cloud' : 'local'} toast={toast.show} repo={driveRepo} source={cs.configured ? 'cloud' : 'local'} />
         ) : page === 'duyet-tai-lieu' ? (
           cs.configured && isAdmin ? <ReviewPage toast={toast.show} onChanged={() => undefined} /> : <AdminGate waiting={cs.signedIn && cs.role === null} onDeny={() => { toast.show('Trang này chỉ dành cho Admin.'); go('tong-quan'); }} />
+        ) : page === 'dong-gop' ? (
+          cs.configured && isAdmin ? <ContributionsPage toast={toast.show} /> : <AdminGate waiting={cs.signedIn && cs.role === null} onDeny={() => { toast.show('Trang này chỉ dành cho Admin.'); go('tong-quan'); }} />
         ) : page === 'dang-nhap' ? (
           cs.configured ? <CloudPage mode="login" banks={banks} toast={toast.show} onGo={go} onChanged={() => refresh()} onRecheck={syncNow} /> : <div className="page"><p className="callout warn">Website chưa được kết nối với hệ thống dùng chung nên chưa có đăng nhập.</p></div>
         ) : page === 'dam-may' ? (
@@ -579,6 +619,15 @@ export function App() {
             onAppend={(f) => active && startImport(f, { mode: 'append', bankId: active.id })}
             onHistory={() => setHistoryOpen(true)}
             importFocus={importFocus}
+            canCreate={perms.canCreate}
+            canEdit={perms.canEdit(active)}
+            canDelete={perms.canDelete(active)}
+            notice={active?.sharedToken ? 'Ngân hàng này được chia sẻ qua liên kết: bạn chỉ xem và làm bài, không sửa hay xóa được nội dung của chủ sở hữu.' : undefined}
+            sharePanel={cs.configured && cs.signedIn && active?.ownerId && active.ownerId === cs.userId ? (
+              <SharePanel key={active.id} bank={active} questions={questions} toast={toast.show} onUploadFirst={async () => {
+                try { const r = await uploadBank(active.id, localPort, new RemoteBankRepository(cloud)); toast.show(`Đã lưu lên tài khoản: ${r.remoteCount}/${r.total} câu.`); await refresh(active.id); } catch (e) { toast.show('Không lưu được: ' + String((e as Error).message ?? e)); }
+              }} />
+            ) : undefined}
           />
         ) : page === 'tao-de' || page === 'luyen-tap' ? (
           <Builder
@@ -673,16 +722,17 @@ export function App() {
       {importFile && (
         <ImportDialog
           file={importFile}
-          banks={banks}
+          banks={banks.filter((b) => perms.canEdit(b))}
           initial={importTarget}
           onClose={() => setImportFile(null)}
           onDone={async (meta, mode, info) => {
             setImportFile(null);
             if (mode === 'replaced' && current?.bankId === meta.id) setCurrentAttempt(null);
+            if (cs.signedIn && !isAdmin && mode === 'created') await setBankOwner(meta.id, cs.userId);
             await refresh(meta.id);
             setDataVersion((v) => v + 1);
             toast.show(info.message);
-            if (cs.signedIn && isAdmin) {
+            if (cs.signedIn && (isAdmin || cs.userId)) {
               setSyncState({ status: 'checking' });
               try {
                 const remote = new RemoteBankRepository(cloud);
@@ -694,6 +744,7 @@ export function App() {
                   const r = await uploadBank(meta.id, localPort, remote);
                   toast.show(`Đã lưu lên Supabase: gửi ${r.sent} câu, trên cloud có ${r.remoteCount}/${r.total}${r.ok ? '' : ' (CHƯA KHỚP)'}.`);
                 }
+                await refresh(meta.id);
                 setSyncState({ status: 'ok', message: 'Đã ghi và đọc lại database thành công' });
               } catch (e) {
                 setSyncState({ status: 'error', message: String((e as Error)?.message ?? e) });
@@ -751,7 +802,7 @@ export function App() {
               // Supabase là nguồn chính: xóa trên cloud TRƯỚC (theo UUID), thành công mới xóa bản trong máy.
               const rid = (await getBankMeta(deleting.bank.id))?.remoteId;
               if (cs.configured && rid) {
-                if (!(cs.signedIn && isAdmin)) throw new Error(ADMIN_ONLY_MSG);
+                if (!perms.canDelete(deleting.bank)) throw new Error(ADMIN_ONLY_MSG);
                 await new RemoteBankRepository(cloud).deleteBank(rid);
               }
               await deleteBank(deleting.bank.id);

@@ -48,3 +48,20 @@ export function useRole(): { role: Role; isAdmin: boolean; setRole: (r: Role) =>
 }
 
 export const ADMIN_ONLY_MSG = 'Chỉ Admin mới được thực hiện thao tác này. Hãy chuyển sang vai trò Admin ở góc trên.';
+
+export const SIGNIN_MSG = 'Hãy đăng nhập để tạo và quản lý ngân hàng câu hỏi cá nhân của bạn.';
+
+/** Quyền theo từng ngân hàng (giao diện). Quyền thật do Supabase (RLS) ép ở máy chủ. */
+export function usePerms() {
+  const { isAdmin } = useRole();
+  const cs = useCloud();
+  const canCreate = cs.configured ? cs.signedIn : isAdmin;
+  const canEdit = (b?: { ownerId?: string; sharedToken?: string }): boolean => {
+    if (!b || b.sharedToken) return false;
+    if (!cs.configured) return isAdmin;
+    if (b.ownerId) return cs.signedIn && b.ownerId === cs.userId;
+    return isAdmin;
+  };
+  const canDelete = (b?: { ownerId?: string; sharedToken?: string }): boolean => !!b && (!!b.sharedToken || canEdit(b));
+  return { isAdmin, canCreate, canEdit, canDelete, userId: cs.userId, signedIn: cs.signedIn };
+}

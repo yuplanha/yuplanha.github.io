@@ -61,6 +61,8 @@ export interface BankSummary {
   questionCount: number;
   updatedAt: number;
   published?: boolean;
+  ownerId?: string | null;
+  sharing?: 'private' | 'public_submission' | 'link';
 }
 
 export interface QuestionBankRepository {
@@ -75,6 +77,9 @@ export interface BankRow {
   description: string | null;
   version: number;
   is_published?: boolean;
+  owner_id?: string | null;
+  sharing_mode?: 'private' | 'public_submission' | 'link';
+  share_token?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -151,6 +156,8 @@ export const bankToSummary = (b: BankRow, questionCount: number): BankSummary =>
   questionCount,
   updatedAt: Date.parse(b.updated_at),
   published: !!b.is_published,
+  ownerId: b.owner_id ?? null,
+  sharing: b.sharing_mode ?? 'private',
 });
 
 export interface RevealedAnswer { correct: unknown; answerRaw?: string; explanation?: string; citation?: string }
@@ -191,7 +198,7 @@ export class RemoteBankRepository implements QuestionBankRepository {
   async listBanks(): Promise<BankSummary[]> {
     const rows = await this.cloud.restAll<BankRow>('/question_banks?select=*&order=updated_at.desc');
     const out: BankSummary[] = [];
-    for (const r of rows) out.push(bankToSummary(r, await this.countQuestions(r.id)));
+    for (const r of rows) out.push(bankToSummary(r, await this.countQuestions(r.id, !!r.owner_id)));
     return out;
   }
 
@@ -200,18 +207,24 @@ export class RemoteBankRepository implements QuestionBankRepository {
     return rows[0];
   }
 
-  countQuestions(bankId: string): Promise<number> {
-    return this.cloud.restCount(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=id`);
+  /** Ngân hàng cá nhân của chính mình đọc từ bảng gốc (RLS chỉ cho chủ sở hữu); ngân hàng chung theo vai trò. */
+  private tbl(personal?: boolean): 'questions' | 'public_questions' {
+    return personal ? 'questions' : this.qt;
   }
 
-  async remoteUids(bankId: string): Promise<Set<string>> {
-    const rows = await this.cloud.restAll<{ id: string }>(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=id&order=sort_order.asc`);
+  countQuestions(bankId: string, personal = false): Promise<number> {
+    return this.cloud.restCount(`/${this.tbl(personal)}?bank_id=eq.${encodeURIComponent(bankId)}&select=id`);
+  }
+
+  async remoteUids(bankId: string, personal = false): Promise<Set<string>> {
+    const rows = await this.cloud.restAll<{ id: string }>(`/${this.tbl(personal)}?bank_id=eq.${encodeURIComponent(bankId)}&select=id&order=sort_order.asc`);
     return new Set(rows.map((r) => r.id));
   }
 
-  async getQuestions(bankId: string, localBankId = bankId): Promise<Question[]> {
-    const rows = await this.cloud.restAll<QuestionRow>(`/${this.qt}?bank_id=eq.${encodeURIComponent(bankId)}&select=*&order=sort_order.asc`, 200);
-    const locked = this.qt === 'public_questions';
+  async getQuestions(bankId: string, localBankId = bankId, personal = false): Promise<Question[]> {
+    const t = this.tbl(personal);
+    const rows = await this.cloud.restAll<QuestionRow>(`/${t}?bank_id=eq.${encodeURIComponent(bankId)}&select=*&order=sort_order.asc`, 200);
+    const locked = t === 'public_questions';
     return rows.map((r) => rowToQuestion(r, localBankId, locked));
   }
 

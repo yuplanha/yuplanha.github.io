@@ -34,3 +34,8 @@
 
 ## Thứ tự file SQL
 1. 20261209000000_quiz_core.sql  2. 20261209010000_hardening.sql  3. 20261210000000_grants.sql  4. **20261211000000_public_access.sql** (công khai cho khách + ẩn đáp án). Mỗi file chạy một lần, chạy lại không hại.
+
+## Thứ tự migration đầy đủ
+1. 20261209000000_quiz_core.sql  2. 20261209010000_hardening.sql  3. 20261210000000_grants.sql  4. 20261211000000_public_access.sql  5. 20261212000000_community_library.sql  6. **20261213000000_personal_banks.sql** (ngân hàng cá nhân, chia sẻ bằng liên kết, đóng góp vào ngân hàng chung). Mỗi file chạy một lần theo đúng thứ tự; chạy lại không hại.
+
+Kiểm thử RLS thật (cần PostgreSQL cục bộ, không cần Supabase): `psql -d <db> -f supabase/tests/rls_personal_banks.sql` → cuối cùng in "TẤT CẢ KIỂM THỬ RLS ĐẠT" (chạy trong transaction và ROLLBACK, không để lại dữ liệu).

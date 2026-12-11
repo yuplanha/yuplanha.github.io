@@ -121,7 +121,7 @@ export function Dashboard({
         </div>
       )}
 
-      {(!cs.configured || (cs.signedIn && cs.role === 'admin')) && <UploadZone onFile={onFile} compact={banks.length > 0} label={banks.length ? 'Thêm ngân hàng mới từ file Excel' : undefined} />}
+      {(!cs.configured || cs.signedIn) && <UploadZone onFile={onFile} compact={banks.length > 0} label={banks.length ? 'Thêm ngân hàng mới từ file Excel' : undefined} />}
 
       {banks.length === 0 ? (
         <Empty title="Chưa có ngân hàng câu hỏi nào" icon="database">

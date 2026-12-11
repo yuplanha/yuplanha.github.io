@@ -7,6 +7,7 @@ import { uuid } from './uuid';
 import { recomputeMeta } from './bankops';
 import { BankMeta, Question } from './types';
 import { displayNumbers, questionToRow, RemoteBankRepository } from './repos';
+import { SharingRepository } from './sharing';
 
 export interface LocalPort {
   getMeta(id: string): Promise<BankMeta | undefined>;
@@ -37,18 +38,19 @@ export async function uploadBank(localId: string, local: LocalPort, remote: Remo
   if (!qs.length) throw new Error('Ngân hàng này không có câu hỏi.');
   if (qs.some((q) => q.locked)) throw new Error('Bản trong máy chưa có đáp án (tải khi chưa là Admin). Không đẩy lên để tránh ghi đè mất đáp án.');
   const nums = displayNumbers(qs);
+  const personal = !!meta.ownerId;
   let remoteId = meta.remoteId;
   let createdBank = false;
   if (remoteId && !(await remote.getBank(remoteId))) remoteId = undefined; // ngân hàng đã bị gỡ trên cloud: tạo lại
   if (!remoteId) {
     remoteId = uuid();
-    await remote.createBank({ id: remoteId, name: meta.name, file_name: meta.fileName, description: meta.description ?? null, version: meta.version ?? 1 });
+    await remote.createBank({ id: remoteId, name: meta.name, file_name: meta.fileName, description: meta.description ?? null, version: meta.version ?? 1, ...(personal ? { owner_id: meta.ownerId, sharing_mode: 'private' as const } : {}) });
     await local.setRemoteId(localId, remoteId); // lưu ngay để nếu gián đoạn thì lần sau chạy tiếp, không tạo bản thứ hai
     createdBank = true;
   } else if (meta.remoteId !== remoteId) {
     await local.setRemoteId(localId, remoteId);
   }
-  const have = createdBank ? new Set<string>() : await remote.remoteUids(remoteId);
+  const have = createdBank ? new Set<string>() : await remote.remoteUids(remoteId, personal);
   const rows = qs.map((q, i) => ({ q, row: questionToRow(q, remoteId!, nums[i]) })).filter((x) => !have.has(x.row.id));
   let done = 0;
   onProgress?.(0, rows.length);
@@ -58,10 +60,10 @@ export async function uploadBank(localId: string, local: LocalPort, remote: Remo
     done += chunk.length;
     onProgress?.(done, rows.length);
   }
-  const remoteCount = await remote.countQuestions(remoteId);
+  const remoteCount = await remote.countQuestions(remoteId, personal);
   if (rows.length) {
     await remote.touchBank(remoteId, meta.version ?? 1).catch(() => {});
-    await remote.logImport({ id: uuid(), bank_id: remoteId, mode: createdBank ? 'create' : 'append', file_name: meta.fileName, total: qs.length, added: rows.length, version_after: meta.version ?? 1, note: 'Đẩy từ trình duyệt' }).catch(() => {});
+    if (!personal) await remote.logImport({ id: uuid(), bank_id: remoteId, mode: createdBank ? 'create' : 'append', file_name: meta.fileName, total: qs.length, added: rows.length, version_after: meta.version ?? 1, note: 'Đẩy từ trình duyệt' }).catch(() => {});
   }
   return { remoteId, createdBank, total: qs.length, sent: rows.length, alreadyThere: qs.length - rows.length, remoteCount, ok: remoteCount >= qs.length };
 }
@@ -77,7 +79,8 @@ export async function downloadBank(remoteId: string, local: LocalPort, remote: R
   const row = await remote.getBank(remoteId);
   if (!row) throw new Error('Không tìm thấy ngân hàng trên Supabase (hoặc bạn không có quyền xem).');
   const id = genId();
-  const qs = await remote.getQuestions(remoteId, id);
+  const personal = !!row.owner_id;
+  const qs = await remote.getQuestions(remoteId, id, personal);
   if (!qs.length) throw new Error('Ngân hàng trên Supabase chưa có câu hỏi nào.');
   const now = Date.now();
   const base: BankMeta = {
@@ -94,6 +97,7 @@ export async function downloadBank(remoteId: string, local: LocalPort, remote: R
     description: row.description ?? undefined,
     version: row.version,
     remoteId,
+    ...(personal ? { ownerId: row.owner_id!, sharing: row.sharing_mode ?? 'private' } : {}),
     ...(qs.some((q) => q.locked) ? { locked: true } : {}),
   };
   const meta = await local.saveDownloaded(recomputeMeta(base, qs), qs);
@@ -140,10 +144,10 @@ async function doSync(local: LocalPort, remote: RemoteBankRepository, isAdmin: b
     const needFull = isAdmin && mine.locked;
     if (!needFull && mine.questionCount === rb.questionCount && (mine.version ?? 1) === rb.version) { rep.upToDate++; continue; }
     if (!needFull && rb.questionCount < mine.questionCount) { rep.skipped.push(`${rb.name} (cloud ít câu hơn máy này)`); continue; }
-    const qs = await remote.getQuestions(rb.id, mine.id);
+    const qs = await remote.getQuestions(rb.id, mine.id, !!rb.ownerId);
     const { locked: _l, ...rest } = mine;
     void _l;
-    await local.overwriteCached({ ...recomputeMeta(rest, qs), version: rb.version, name: rb.name, updatedAt: Date.now(), ...(qs.some((q) => q.locked) ? { locked: true } : {}) }, qs);
+    await local.overwriteCached({ ...recomputeMeta(rest, qs), version: rb.version, name: rb.name, updatedAt: Date.now(), ...(rb.ownerId ? { ownerId: rb.ownerId, sharing: rb.sharing } : {}), ...(qs.some((q) => q.locked) ? { locked: true } : {}) }, qs);
     rep.updated++;
   }
   return rep;
@@ -162,7 +166,8 @@ export async function replaceRemote(localId: string, local: LocalPort, remote: R
   const nums = displayNumbers(qs);
   const rows = qs.map((q, i) => questionToRow(q, remoteId, nums[i]));
   const keep = new Set(rows.map((r) => r.id));
-  const have = await remote.remoteUids(remoteId);
+  const personal = !!meta.ownerId;
+  const have = await remote.remoteUids(remoteId, personal);
   const stale = [...have].filter((id) => !keep.has(id));
   // Thay thế = xóa câu cũ của ngân hàng rồi ghi bộ mới (tránh vướng ràng buộc trùng thứ tự). Bản đầy đủ vẫn còn trong máy Admin;
   // nếu gián đoạn giữa chừng, chỉ cần chạy lại.
@@ -170,7 +175,38 @@ export async function replaceRemote(localId: string, local: LocalPort, remote: R
   for (let i = 0; i < rows.length; i += BATCH) await remote.insertQuestions(rows.slice(i, i + BATCH));
   const version = meta.version ?? 1;
   await remote.touchBank(remoteId, version);
-  const remoteCount = await remote.countQuestions(remoteId);
-  await remote.logImport({ id: uuid(), bank_id: remoteId, mode: 'replace', file_name: meta.fileName, total: qs.length, added: rows.filter((r) => !have.has(r.id)).length, version_after: version, note: `Thay thế: gỡ ${stale.length} câu không còn trong file` }).catch(() => {});
+  const remoteCount = await remote.countQuestions(remoteId, personal);
+  if (!personal) await remote.logImport({ id: uuid(), bank_id: remoteId, mode: 'replace', file_name: meta.fileName, total: qs.length, added: rows.filter((r) => !have.has(r.id)).length, version_after: version, note: `Thay thế: gỡ ${stale.length} câu không còn trong file` }).catch(() => {});
   return { added: rows.filter((r) => !have.has(r.id)).length, removed: stale.length, remoteCount, ok: remoteCount === qs.length };
+}
+
+// ------------------------------------------------------------------ Ngân hàng nhận qua liên kết chia sẻ
+
+/** Mở ngân hàng được chia sẻ bằng liên kết: tải bản KHÔNG có đáp án (đáp án lấy qua RPC khi chấm). Mở lại cùng liên kết thì làm mới bản cũ. */
+export async function openSharedBank(token: string, local: LocalPort, sharing: SharingRepository, genId: () => string = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)): Promise<BankMeta> {
+  const info = await sharing.sharedInfo(token);
+  if (!info) throw new Error('Liên kết không hợp lệ hoặc chủ sở hữu đã thu hồi quyền chia sẻ.');
+  const prev = (await local.listBanks()).find((b) => b.sharedToken === token);
+  const id = prev?.id ?? genId();
+  const qs = await sharing.sharedQuestions(token, id);
+  if (!qs.length) throw new Error('Ngân hàng được chia sẻ chưa có câu hỏi nào.');
+  const now = Date.now();
+  const base: BankMeta = {
+    id, name: info.name, fileName: 'Liên kết chia sẻ', sheetName: 'Chia sẻ', createdAt: prev?.createdAt ?? now, updatedAt: now, questionCount: qs.length,
+    byType: { single: 0, multiple: 0, truefalse: 0, matching: 0, ordering: 0, fill: 0 } as BankMeta['byType'],
+    needsReview: 0, topics: [], description: info.description ?? undefined, version: prev?.version ?? 1, sharedToken: token, locked: true,
+  };
+  const meta = recomputeMeta(base, qs);
+  if (prev) { await local.overwriteCached(meta, qs); return meta; }
+  return local.saveDownloaded(meta, qs);
+}
+
+/** Gỡ khỏi máy các ngân hàng nhận qua liên kết mà chủ đã thu hồi/tắt chia sẻ. Chỉ chạy khi gọi được máy chủ. */
+export async function pruneRevokedShared(local: LocalPort, sharing: SharingRepository): Promise<string[]> {
+  const gone: string[] = [];
+  for (const b of await local.listBanks()) {
+    if (!b.sharedToken) continue;
+    if (!(await sharing.sharedInfo(b.sharedToken))) { await local.deleteBank(b.id); gone.push(b.name); }
+  }
+  return gone;
 }

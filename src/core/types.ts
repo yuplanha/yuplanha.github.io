@@ -191,6 +191,12 @@ export interface BankMeta {
   version?: number;
   /** Mã ngân hàng tương ứng trên Supabase (có khi đã đẩy lên hoặc tải về) */
   remoteId?: string;
+  /** Ngân hàng cá nhân: id người sở hữu (không có = ngân hàng chung/trên máy). */
+  ownerId?: string;
+  /** Chế độ chia sẻ của ngân hàng cá nhân. */
+  sharing?: 'private' | 'public_submission' | 'link';
+  /** Ngân hàng nhận qua liên kết chia sẻ (chỉ xem/làm bài). */
+  sharedToken?: string;
   /** bộ nhớ đệm chỉ có bản không đáp án (khách/người dùng) */
   locked?: boolean;
 }

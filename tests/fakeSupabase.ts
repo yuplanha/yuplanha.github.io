@@ -18,7 +18,7 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
   let revealN = 0;
   const tokens = new Map<string, string>(); // access -> userId
   const refresh = new Map<string, string>(); // refresh -> userId
-  const tables: Record<string, Row[]> = { question_banks: [], questions: [], drive_resources: [], import_history: [], bank_versions: [], drive_submissions: [] };
+  const tables: Record<string, Row[]> = { question_banks: [], questions: [], bank_submissions: [], submitted_questions: [], drive_resources: [], import_history: [], bank_versions: [], drive_submissions: [] };
   const log: { method: string; path: string; status: number }[] = [];
   let n = 0;
 
@@ -112,8 +112,8 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     const target = p.slice('/rest/v1/'.length);
     if (!user) {
       // khách (anon): chỉ đọc ngân hàng/tài liệu công khai, view không đáp án, và hàm lấy đáp án
-      const okGuest = ['question_banks', 'public_questions', 'drive_resources', 'rpc/reveal_answers', 'rpc/submit_drive_resource'];
-      if (!okGuest.includes(target) || (method !== 'GET' && target !== 'rpc/reveal_answers' && target !== 'rpc/submit_drive_resource')) return finish(err(401, '42501', 'permission denied for table ' + target));
+      const okGuest = ['question_banks', 'public_questions', 'drive_resources', 'rpc/reveal_answers', 'rpc/submit_drive_resource', 'rpc/shared_bank_info', 'rpc/shared_questions', 'rpc/reveal_shared_answers'];
+      if (!okGuest.includes(target) || (method !== 'GET' && !target.startsWith('rpc/'))) return finish(err(401, '42501', 'permission denied for table ' + target));
     }
     const prefer = h.get('prefer') ?? '';
 
@@ -150,6 +150,81 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
       const ok = pubIds();
       return finish(json(200, tables.questions.filter((q) => ids.has(q.id) && ok.has(q.bank_id)).map((q) => ({ id: q.id, answer: { correct: q.body.parsed?.correct ?? null, answerRaw: q.body.answerRaw, explanation: q.body.explanation, citation: q.body.citation } }))));
     }
+
+    // ---- ngân hàng cá nhân: chia sẻ bằng liên kết
+    const shareBank = (tok: unknown) => (typeof tok === 'string' && tok.length >= 32 ? tables.question_banks.find((b) => b.share_token === tok) : undefined);
+    if (target === 'rpc/shared_bank_info') {
+      const b = shareBank(body.p_token);
+      return finish(json(200, b ? [{ id: b.id, name: b.name, description: b.description ?? null, question_count: tables.questions.filter((q) => q.bank_id === b.id).length }] : []));
+    }
+    if (target === 'rpc/shared_questions') {
+      const b = shareBank(body.p_token);
+      const rows = b ? tables.questions.filter((q) => q.bank_id === b.id).sort((x, y) => x.sort_order - y.sort_order).map(strip) : [];
+      const off = Math.max(0, body.p_offset ?? 0);
+      return finish(json(200, rows.slice(off, off + Math.min(Math.max(body.p_limit ?? 500, 1), 1000))));
+    }
+    if (target === 'rpc/reveal_shared_answers') {
+      revealN++;
+      const b = shareBank(body.p_token);
+      const ids = new Set<string>((body.ids ?? []).slice(0, 300));
+      return finish(json(200, b ? tables.questions.filter((q) => ids.has(q.id) && q.bank_id === b.id).map((q) => ({ id: q.id, answer: { correct: q.body.parsed?.correct ?? null, answerRaw: q.body.answerRaw, explanation: q.body.explanation, citation: q.body.citation } })) : []));
+    }
+    if (target === 'rpc/set_bank_sharing') {
+      const b = tables.question_banks.find((x) => x.id === body.p_bank);
+      if (!b || b.owner_id !== user!.id) return finish(err(400, 'P0001', 'Bạn không phải chủ sở hữu ngân hàng này.'));
+      if (!['private', 'public_submission', 'link'].includes(body.p_mode)) return finish(err(400, 'P0001', 'Chế độ chia sẻ không hợp lệ.'));
+      b.share_token = body.p_mode === 'link' ? (b.share_token && !body.p_regenerate ? b.share_token : (UUID() + UUID()).replace(/-/g, '')) : null;
+      b.sharing_mode = body.p_mode;
+      return finish(json(200, b.share_token));
+    }
+    if (target === 'rpc/contribution_duplicates') {
+      const official = new Set(tables.question_banks.filter((b) => !b.owner_id).map((b) => b.id));
+      const hs = new Set<string>((body.p_hashes ?? []).slice(0, 500));
+      const found = new Set(tables.questions.filter((q) => official.has(q.bank_id) && hs.has(q.content_hash)).map((q) => q.content_hash));
+      return finish(json(200, [...found].map((h) => ({ content_hash: h }))));
+    }
+    if (target === 'rpc/submit_bank_contribution') {
+      const qs: Row[] = body.p_questions;
+      if (!Array.isArray(qs) || qs.length < 1 || qs.length > 500) return finish(err(400, 'P0001', 'Mỗi lần gửi từ 1 đến 500 câu.'));
+      const mine = tables.bank_submissions.filter((x) => x.owner_id === user!.id);
+      if (mine.filter((x) => Date.now() - Date.parse(x.created_at) < 3600e3).length >= 5) return finish(err(400, 'P0001', 'Bạn gửi quá nhiều trong một giờ, vui lòng thử lại sau.'));
+      const id = UUID();
+      tables.bank_submissions.push({ id, owner_id: user!.id, contributor_email: user!.email, bank_name: body.p_bank_name, note: body.p_note || null, status: 'pending', target_bank_id: null, rejection_reason: null, created_at: new Date().toISOString(), reviewed_at: null });
+      const official = new Set(tables.question_banks.filter((b) => !b.owner_id).map((b) => b.id));
+      let dup = 0;
+      qs.forEach((e, i) => {
+        const d = tables.questions.find((q) => official.has(q.bank_id) && q.content_hash && q.content_hash === e.content_hash);
+        if (d) dup++;
+        tables.submitted_questions.push({ id: UUID(), submission_id: id, position: i, topic: e.topic ?? null, question_type: e.question_type, body: e.body, content_hash: e.content_hash ?? null, duplicate_of: d?.id ?? null, status: 'pending', rejection_reason: null, published_question_id: null });
+      });
+      return finish(json(200, [{ submission_id: id, total: qs.length, duplicates: dup }]));
+    }
+    if (target === 'rpc/review_contribution') {
+      if (!isAdmin) return finish(err(400, 'P0001', 'Chỉ Admin được duyệt đóng góp.'));
+      const s = tables.bank_submissions.find((x) => x.id === body.p_submission);
+      if (!s) return finish(err(400, 'P0001', 'Không tìm thấy yêu cầu đóng góp.'));
+      const sqs = tables.submitted_questions.filter((x) => x.submission_id === s.id);
+      let ok = 0, skipped = 0;
+      const approve: string[] = body.p_approve ?? [];
+      if (approve.length) {
+        const tgt = tables.question_banks.find((b) => b.id === body.p_target && !b.owner_id);
+        if (!tgt) return finish(err(400, 'P0001', 'Hãy chọn ngân hàng chung đích hợp lệ.'));
+        let sort = Math.max(-1, ...tables.questions.filter((q) => q.bank_id === tgt.id).map((q) => q.sort_order));
+        let disp = Math.max(0, ...tables.questions.filter((q) => q.bank_id === tgt.id).map((q) => q.display_no));
+        for (const r of sqs.filter((x) => x.status === 'pending' && approve.includes(x.id)).sort((a, b) => a.position - b.position)) {
+          if (!body.p_allow_duplicates && r.content_hash && tables.questions.some((q) => q.bank_id === tgt.id && q.content_hash === r.content_hash)) { r.status = 'rejected'; r.rejection_reason = 'Trùng với câu đã có trong ngân hàng chung.'; skipped++; continue; }
+          const nid = UUID();
+          tables.questions.push({ id: nid, bank_id: tgt.id, sort_order: ++sort, display_no: ++disp, source_stt: null, source_file: 'Đóng góp cộng đồng', import_id: null, topic: r.topic, question_type: r.question_type, body: JSON.parse(JSON.stringify(r.body)), content_hash: r.content_hash });
+          r.status = 'approved'; r.published_question_id = nid; ok++;
+        }
+        if (ok) { tgt.version += 1; tgt.updated_at = new Date().toISOString(); }
+      }
+      for (const r of sqs.filter((x) => x.status === 'pending' && (body.p_reject ?? []).includes(x.id))) { r.status = 'rejected'; r.rejection_reason = body.p_reason || null; }
+      const a = sqs.filter((x) => x.status === 'approved').length, rj = sqs.filter((x) => x.status === 'rejected').length;
+      s.status = a === sqs.length ? 'approved' : a > 0 ? 'partially_approved' : rj === sqs.length ? 'rejected' : 'pending';
+      s.reviewed_at = new Date().toISOString(); s.target_bank_id = body.p_target ?? s.target_bank_id;
+      return finish(json(200, { approved: ok, duplicates_skipped: skipped, status: s.status }));
+    }
     if (target === 'public_questions') {
       const ok = pubIds();
       const rows = filterRows(tables.questions.filter((q) => ok.has(q.bank_id)).map(strip), url.searchParams);
@@ -165,18 +240,52 @@ export function createFakeSupabase(opts: { expiresIn?: number } = {}) {
     }
 
     const tbl = tables[target];
-    if (target === 'questions' && !isAdmin && method === 'GET') return finish(json(200, []));
     if (!tbl) return finish(err(404, '42P01', 'relation "public.' + target + '" does not exist'));
-
-    const adminOnlyWrite = true;
-    if (method !== 'GET' && adminOnlyWrite && !isAdmin) return finish(err(403, '42501', `new row violates row-level security policy for table "${target}"`));
+    const bankOf = (id: string) => tables.question_banks.find((b) => b.id === id);
+    const ownsOrAdminOfficial = (b?: Row) => !!b && (b.owner_id ? b.owner_id === user?.id : isAdmin);
+    const denied = () => finish(err(403, '42501', `new row violates row-level security policy for table "${target}"`));
+    // ---- ghi: mô phỏng chính sách RLS của migration (Admin = ngân hàng chung; chủ sở hữu = ngân hàng của mình)
+    if (method !== 'GET') {
+      if (target === 'question_banks') {
+        if (method === 'POST') {
+          for (const it of Array.isArray(body) ? body : [body]) {
+            if (it.owner_id ? it.owner_id !== user!.id || it.is_published : !isAdmin) return denied();
+            if (it.owner_id) it.sharing_mode = 'private';
+          }
+        } else {
+          for (const r of filterRows(tbl, url.searchParams)) {
+            if (!ownsOrAdminOfficial(r)) { /* RLS: dòng không thấy được thì không bị tác động */ }
+          }
+        }
+      } else if (target === 'questions') {
+        if (method === 'POST') { for (const it of Array.isArray(body) ? body : [body]) if (!ownsOrAdminOfficial(bankOf(it.bank_id))) return denied(); }
+      } else if (!isAdmin) return denied();
+    }
     if (target === 'import_history' && !isAdmin) return finish(err(403, '42501', 'rls'));
+    if (target === 'question_banks' && (method === 'PATCH' || method === 'DELETE')) {
+      const mineRows = filterRows(tbl, url.searchParams).filter((r) => ownsOrAdminOfficial(r));
+      if (method === 'PATCH') {
+        const b = { ...body };
+        delete b.owner_id; delete b.share_token; delete b.sharing_mode; // trigger bảo vệ
+        if (!isAdmin) delete b.is_published;
+        for (const r of mineRows) Object.assign(r, b);
+      } else for (const r of mineRows) { tbl.splice(tbl.indexOf(r), 1); tables.questions = tables.questions.filter((q) => q.bank_id !== r.id); }
+      return finish(prefer.includes('return=representation') ? json(200, mineRows) : json(204, undefined));
+    }
+    if (target === 'questions' && (method === 'PATCH' || method === 'DELETE')) {
+      const rows = filterRows(tbl, url.searchParams).filter((r) => ownsOrAdminOfficial(bankOf(r.bank_id)));
+      if (method === 'PATCH') rows.forEach((r) => Object.assign(r, body)); else rows.forEach((r) => tbl.splice(tbl.indexOf(r), 1));
+      return finish(prefer.includes('return=representation') ? json(200, rows) : json(204, undefined));
+    }
 
     const visible = (): Row[] => {
       if (target === 'drive_submissions') return isAdmin ? tbl : [];
       if (target === 'drive_resources') return tbl.filter((r) => r.is_published || isAdmin);
       if (target === 'import_history' || target === 'bank_versions') return isAdmin ? tbl : [];
-      if (target === 'question_banks') return isAdmin ? tbl : tbl.filter((r) => r.is_published);
+      if (target === 'question_banks') return tbl.filter((r) => (r.owner_id ? r.owner_id === user?.id : r.is_published || isAdmin));
+      if (target === 'questions') return tbl.filter((r) => ownsOrAdminOfficial(bankOf(r.bank_id)));
+      if (target === 'bank_submissions') return tbl.filter((r) => isAdmin || r.owner_id === user!.id);
+      if (target === 'submitted_questions') return tbl.filter((r) => isAdmin || tables.bank_submissions.some((s) => s.id === r.submission_id && s.owner_id === user!.id));
       return tbl;
     };
 

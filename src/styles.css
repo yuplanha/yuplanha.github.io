@@ -2121,3 +2121,20 @@ input, select, textarea { background: #fff; border-color: #E8D88A; }
   :root:not([data-theme='light']) input, :root:not([data-theme='light']) select, :root:not([data-theme='light']) textarea { background: #231a10; border-color: #4d3a24; }
 }
 @media (prefers-reduced-motion: reduce) { .page > *, .btn, .nav-item { animation: none !important; transition: none !important; transform: none !important; } }
+
+/* ---- Chia sẻ ngân hàng cá nhân / đóng góp */
+.share-cards{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:10px 0}
+.share-card{display:flex;gap:10px;align-items:flex-start;padding:12px;border:2px solid var(--border,#e5d9a8);border-radius:12px;cursor:pointer;background:var(--surface,#fff)}
+.share-card.on{border-color:#FF7D29;background:#FFEEA9}
+.share-card .block{display:block;margin-top:4px}
+.share-link-row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}
+.share-link-row input{flex:1;min-width:200px}
+.contrib-list{max-height:320px;overflow:auto;border:1px solid var(--border,#e5d9a8);border-radius:10px;padding:6px}
+.contrib-row{display:flex;gap:8px;align-items:flex-start;padding:6px;border-bottom:1px solid rgba(0,0,0,.06)}
+.plain-pre{white-space:pre-wrap;font:inherit;margin:4px 0}
+.stat-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:12px 0}
+.stat-grid strong{font-size:1.6rem}
+.row-between{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+ul.plain{list-style:none;padding:0;margin:0}
+:root[data-theme="dark"] .share-card.on{background:#3a2a14;color:#FEFFD2}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .share-card.on{background:#3a2a14;color:#FEFFD2}}

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsx scripts/build.ts",
     "test": "tsx --test tests/*.test.ts",
-    "test:e2e": "tsx tests/e2e/run.ts && tsx tests/e2e/phase2.ts && tsx tests/e2e/phase34.ts && tsx tests/e2e/phase5.ts && tsx tests/e2e/phase6.ts",
+    "test:e2e": "tsx tests/e2e/run.ts && tsx tests/e2e/phase2.ts && tsx tests/e2e/phase34.ts && tsx tests/e2e/phase5.ts && tsx tests/e2e/phase6.ts && tsx tests/e2e/phase7.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

@@ -536,6 +536,15 @@ export async function setRemoteId(id: string, remoteId: string): Promise<void> {
   });
 }
 
+/** Đánh dấu ngân hàng là của một người dùng (ngân hàng cá nhân). */
+export async function setBankOwner(id: string, ownerId: string): Promise<void> {
+  await runTx(['banks'], async (tx) => {
+    const s = tx.objectStore('banks');
+    const m = await reqP(s.get(id) as IDBRequest<BankMeta | undefined>);
+    if (m) s.put({ ...m, ownerId, sharing: m.sharing ?? 'private' });
+  });
+}
+
 /** Lưu ngân hàng tải từ Supabase thành một ngân hàng MỚI trong máy (không bao giờ ghi đè ngân hàng có sẵn). */
 export async function saveDownloadedBank(meta: BankMeta, questions: Question[]): Promise<BankMeta> {
   await runTx(['banks', 'questions', 'imports'], async (tx) => {

@@ -3,7 +3,7 @@ import { Badge, Empty, TypeBadge } from './common';
 import { Icon } from './icons';
 import { QuestionDetail } from './QuestionView';
 import { BankMeta, dispNo, Question, QuestionType, TYPE_LABELS, TYPE_ORDER } from '../core/types';
-import { ADMIN_ONLY_MSG, useRole } from './role';
+import { SIGNIN_MSG } from './role';
 import { UploadZone } from './UploadZone';
 import { isUnseen, isWrong, ProgressMap } from '../core/exam';
 
@@ -33,6 +33,11 @@ export function BankPage({
   onAppend,
   onHistory,
   importFocus,
+  canCreate,
+  canEdit,
+  canDelete,
+  notice,
+  sharePanel,
 }: {
   banks: BankMeta[];
   active?: BankMeta;
@@ -49,8 +54,14 @@ export function BankPage({
   onHistory: () => void;
   /** tăng mỗi lần có yêu cầu cuộn tới khu vực nhập câu hỏi (từ trang Hướng dẫn) */
   importFocus: number;
+  canCreate: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
+  notice?: string;
+  sharePanel?: React.ReactNode;
 }) {
-  const { isAdmin } = useRole();
+  const isAdmin = canEdit;
+  const noPerm = canCreate ? 'Bạn không có quyền sửa ngân hàng này.' : (SIGNIN_MSG + ' (Ngân hàng chung do Admin quản lý.)');
   const importRef = useRef<HTMLElement | HTMLLabelElement>(null);
   const [hl, setHl] = useState(false);
   useEffect(() => {
@@ -164,9 +175,9 @@ export function BankPage({
         <Empty title="Hãy nhập ngân hàng câu hỏi từ file Excel" icon="database">
           Chọn file Excel ở trang Tổng quan, hoặc dùng nút bên dưới.
         </Empty>
-        <label ref={importRef as React.RefObject<HTMLLabelElement>} id="import-area" data-testid="import-area" className={`btn primary inline-btn ${hl ? 'flash' : ''}`} title={isAdmin ? '' : ADMIN_ONLY_MSG}>
+        <label ref={importRef as React.RefObject<HTMLLabelElement>} id="import-area" data-testid="import-area" className={`btn primary inline-btn ${hl ? 'flash' : ''}`} title={canCreate ? '' : noPerm}>
           Chọn file Excel
-          <input type="file" accept=".xlsx,.xlsm,.xls" className="sr-only" disabled={!isAdmin} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+          <input type="file" accept=".xlsx,.xlsm,.xls" className="sr-only" disabled={!canCreate} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
         </label>
       </div>
     );
@@ -200,32 +211,41 @@ export function BankPage({
           <button className="btn small" onClick={onHistory} data-testid="open-history">
             <Icon name="clock" size={15} /> Lịch sử nhập
           </button>
-          <button className="btn small" onClick={onTopics} data-testid="open-topics" disabled={!isAdmin} title={isAdmin ? '' : ADMIN_ONLY_MSG}>
+          <button className="btn small" onClick={onTopics} data-testid="open-topics" disabled={!isAdmin} title={isAdmin ? '' : noPerm}>
             <Icon name="tag" size={15} /> Quản lý nhóm
           </button>
-          <button className="btn small" onClick={onReplace} data-testid="open-replace" disabled={!isAdmin} title={isAdmin ? '' : ADMIN_ONLY_MSG}>
+          <button className="btn small" onClick={onReplace} data-testid="open-replace" disabled={!isAdmin} title={isAdmin ? '' : noPerm}>
             <Icon name="refresh" size={15} /> Thay bằng file mới
           </button>
-          <button className="btn small danger-outline" onClick={onDelete} data-testid="open-delete" disabled={!isAdmin} title={isAdmin ? '' : ADMIN_ONLY_MSG}>
+          <button className="btn small danger-outline" onClick={onDelete} data-testid="open-delete" disabled={!canDelete} title={canDelete ? '' : noPerm}>
             <Icon name="trash" size={15} /> Xóa
           </button>
         </div>
       </section>
 
+      {notice && <p className="callout info" data-testid="shared-notice"><Icon name="info" /> {notice}</p>}
+      {sharePanel}
+
       <section ref={importRef} id="import-area" className={`panel import-area ${hl ? 'flash' : ''}`} data-testid="import-area">
         <h3>Nhập câu hỏi</h3>
-        {isAdmin ? (
+        {canCreate ? (
           <>
-            <p className="muted small">Thêm câu hỏi từ file Excel vào ngân hàng "{active?.name}" mà không làm mất câu cũ. Câu trùng được phát hiện theo nội dung, không theo STT.</p>
-            <UploadZone compact label="Kéo thả file Excel để BỔ SUNG vào ngân hàng này" onFile={onAppend} />
-            <p className="muted small">Muốn tạo ngân hàng riêng, dùng nút bên dưới.</p>
+            {isAdmin ? (
+              <>
+                <p className="muted small">Thêm câu hỏi từ file Excel vào ngân hàng "{active?.name}" mà không làm mất câu cũ. Câu trùng được phát hiện theo nội dung, không theo STT.</p>
+                <UploadZone compact label="Kéo thả file Excel để BỔ SUNG vào ngân hàng này" onFile={onAppend} />
+                <p className="muted small">Muốn tạo ngân hàng riêng, dùng nút bên dưới.</p>
+              </>
+            ) : (
+              <p className="muted small">Bạn không sửa được ngân hàng "{active?.name}", nhưng có thể tạo ngân hàng cá nhân của riêng mình từ file Excel (mặc định chỉ mình bạn thấy).</p>
+            )}
             <label className="btn small" style={{ cursor: 'pointer' }}>
               Tạo ngân hàng mới từ file…
               <input type="file" accept=".xlsx,.xlsm,.xls" className="sr-only" data-testid="new-bank-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ''; }} />
             </label>
           </>
         ) : (
-          <p className="callout warn small"><Icon name="lock" /> {ADMIN_ONLY_MSG}</p>
+          <p className="callout warn small"><Icon name="lock" /> {noPerm}</p>
         )}
       </section>
 

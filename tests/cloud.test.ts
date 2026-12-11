@@ -6,7 +6,8 @@ import { readXlsx } from '../src/core/xlsx';
 import { analyzeWorkbook } from '../src/core/importer';
 import { Cloud, parseConfig } from '../src/core/supabase';
 import { applyReveal, RemoteBankRepository, RemoteDriveRepository, displayNumbers, questionToRow, rowToQuestion } from '../src/core/repos';
-import { downloadBank, LocalPort, syncFromCloud, replaceRemote, uploadBank } from '../src/core/cloudSync';
+import { downloadBank, LocalPort, syncFromCloud, replaceRemote, uploadBank, openSharedBank, pruneRevokedShared } from '../src/core/cloudSync';
+import { SharingRepository, questionToContribution } from '../src/core/sharing';
 import { uuid } from '../src/core/uuid';
 import type { BankMeta, Question } from '../src/core/types';
 import type { DriveResource } from '../src/core/drive';
@@ -366,4 +367,140 @@ test('xóa ngân hàng: xóa thật trên cloud theo UUID (kèm câu hỏi), ng�
   assert.deepEqual([...lp.banks.keys()], ['b2']);
   assert.equal(lp.banks.get('b2')!.qs.length, 30);
   await assert.rejects(repo.deleteBank(ra.remoteId), /không xóa/); // đã mất rồi
+});
+
+// ---------------------------------------------------------------- Ngân hàng cá nhân: chia sẻ (T1–T6)
+test('Ngân hàng cá nhân: T1–T6 với hai tài khoản thật (A, B) và Admin', async () => {
+  const fake = createFakeSupabase();
+  fake.addUser('adm@x.vn', 'matkhau1', 'admin');
+  fake.addUser('a@x.vn', 'matkhau1');
+  fake.addUser('b@x.vn', 'matkhau1');
+  const mk = async (email: string) => { const { c } = mkCloud(fake); await c.signIn(email, 'matkhau1'); await c.refreshRole?.(); return c; };
+  const adm = await mk('adm@x.vn'), A = await mk('a@x.vn'), B = await mk('b@x.vn');
+  const guest = mkCloud(fake).c;
+
+  // Ngân hàng chung do Admin tạo & công khai
+  const off = mkLocal(105); off.meta.id = 'off'; off.qs = off.qs.slice(100).map((q, i) => ({ ...q, bankId: 'off', id: `off:${i}`, order: i })); off.meta.questionCount = 5;
+  await uploadBank('off', port([off]), new RemoteBankRepository(adm));
+  const offRemote = (await new RemoteBankRepository(adm).listBanks())[0].id;
+  await new RemoteBankRepository(adm).setPublished(offRemote, true);
+
+  // A tạo ngân hàng cá nhân 20 câu (cloud riêng tư)
+  const mineLocal = mkLocal(20); mineLocal.meta.ownerId = A.getState().userId;
+  const pa = port([mineLocal]);
+  const rA = new RemoteBankRepository(A);
+  const up = await uploadBank('b1', pa, rA);
+  assert.ok(up.ok && up.createdBank);
+  const aBankId = up.remoteId;
+
+  // T1: B không thấy / không đọc được ngân hàng riêng của A; khách cũng không; Admin cũng không
+  for (const c of [B, guest, adm]) {
+    const r = new RemoteBankRepository(c);
+    const list = await r.listBanks();
+    assert.ok(!list.some((b) => b.id === aBankId), 'không được thấy ngân hàng riêng của A');
+    assert.equal(await r.getBank(aBankId), undefined);
+  }
+  const aList = await rA.listBanks();
+  assert.ok(aList.some((b) => b.id === aBankId && b.ownerId === A.getState().userId));
+  // A đọc lại đầy đủ đáp án (không bị khóa)
+  const back = await rA.getQuestions(aBankId, 'x', true);
+  assert.equal(back.length, 20);
+  assert.ok(!back.some((q) => q.locked));
+
+  // T6: B không đổi được owner_id, không sửa/xóa/ghi vào ngân hàng của A
+  const bTry = async (path: string, init: RequestInit) => B.rest(path, init).then(() => 'ok', (e) => String(e.message));
+  await bTry(`/question_banks?id=eq.${aBankId}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ owner_id: B.getState().userId, name: 'hack' }) });
+  await bTry(`/question_banks?id=eq.${aBankId}`, { method: 'DELETE' });
+  const insHack = await bTry('/questions', { method: 'POST', body: JSON.stringify({ id: uuid(), bank_id: aBankId, sort_order: 99, display_no: 99, question_type: 'single', body: {} }) });
+  assert.notEqual(insHack, 'ok');
+  const still = fake.tables.question_banks.find((b) => b.id === aBankId)!;
+  assert.equal(still.owner_id, A.getState().userId);
+  assert.equal(still.name, 'Ngân hàng thử');
+  assert.equal(fake.tables.questions.filter((q) => q.bank_id === aBankId).length, 20);
+  // B cũng không tự đặt is_published / ghi share_token
+  const share = await new SharingRepository(B).setSharing(aBankId, 'link').then(() => 'ok', (e) => String(e.message));
+  assert.match(share, /chủ sở hữu/);
+
+  // T2: A gửi 20 câu đóng góp → Pending, chưa công khai
+  const sA = new SharingRepository(A);
+  const hashes = back.map((q) => questionToContribution(q).content_hash);
+  const sent = await sA.submit('Đóng góp của A', 'ghi chú', back);
+  assert.equal(sent.total, 20);
+  const subs = await sA.listSubmissions();
+  assert.equal(subs.length, 1);
+  assert.equal(subs[0].status, 'pending');
+  assert.equal(fake.tables.questions.filter((q) => q.bank_id === offRemote).length, 5, 'ngân hàng chung chưa thay đổi');
+  assert.equal((await new SharingRepository(B).listSubmissions()).length, 0, 'B không thấy yêu cầu của A');
+  assert.equal(hashes.length, 20);
+  await assert.rejects(new SharingRepository(B).review({ submission: subs[0].id, approve: [], reject: [], reason: '', target: null, allowDuplicates: false }), /Admin/);
+
+  // T3: Admin duyệt 15 / từ chối 5
+  const sAdm = new SharingRepository(adm);
+  const items = await sAdm.listSubmitted(subs[0].id);
+  assert.equal(items.length, 20);
+  const rev = await sAdm.review({ submission: subs[0].id, approve: items.slice(0, 15).map((x) => x.id), reject: items.slice(15).map((x) => x.id), reason: 'Chưa đạt', target: offRemote, allowDuplicates: false });
+  assert.equal(rev.approved, 15);
+  assert.equal(rev.status, 'partially_approved');
+  assert.equal(fake.tables.questions.filter((q) => q.bank_id === offRemote).length, 20);
+  assert.equal(fake.tables.question_banks.find((b) => b.id === offRemote)!.version, 2);
+  assert.equal((await sA.listSubmissions())[0].status, 'partially_approved');
+
+  // T4: A sửa ngân hàng cá nhân → bản đã duyệt trong ngân hàng chung không đổi; A xóa hẳn cũng không ảnh hưởng
+  const qid = back[0].uid!;
+  await A.rest(`/questions?id=eq.${qid}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ body: { ...fake.tables.questions.find((q) => q.id === qid)!.body, text: 'ĐÃ SỬA' } }) });
+  assert.equal(fake.tables.questions.find((q) => q.id === qid)!.body.text, 'ĐÃ SỬA');
+  const copied = fake.tables.questions.filter((q) => q.bank_id === offRemote && q.source_file === 'Đóng góp cộng đồng');
+  assert.equal(copied.length, 15);
+  assert.ok(!copied.some((q) => q.body.text === 'ĐÃ SỬA'));
+  assert.ok(copied.every((q) => !back.some((o) => o.uid === q.id)), 'bản sao có id mới');
+  await rA.deleteBank(aBankId);
+  assert.equal(fake.tables.questions.filter((q) => q.bank_id === offRemote).length, 20);
+
+  // T5: chia sẻ bằng liên kết và thu hồi
+  const l2 = mkLocal(6); l2.meta.id = 'b2'; l2.meta.ownerId = A.getState().userId; l2.qs.forEach((q, i) => { q.bankId = 'b2'; q.id = `b2:${i}`; });
+  const p2 = port([l2]);
+  const up2 = await uploadBank('b2', p2, rA);
+  assert.equal((await sA.getState(up2.remoteId))!.mode, 'private');
+  assert.equal(await sA.sharedInfo('0'.repeat(64)), undefined);
+  const token = (await sA.setSharing(up2.remoteId, 'link'))!;
+  assert.ok(token.length >= 64);
+  const gp = port();
+  const opened = await openSharedBank(token, gp, new SharingRepository(guest));
+  assert.equal(opened.questionCount, 6);
+  assert.ok(opened.locked && opened.sharedToken === token);
+  const gq = gp.banks.get(opened.id)!.qs;
+  assert.ok(gq.every((q) => q.locked && !q.answerRaw), 'khách không nhận đáp án qua liên kết');
+  const shared = new SharingRepository(B);
+  const ans = await shared.revealShared(token, gq.map((q) => q.uid!));
+  assert.equal(ans.size, 6);
+  // không có trong danh sách chung của B
+  assert.ok(!(await new RemoteBankRepository(B).listBanks()).some((b) => b.id === up2.remoteId));
+  // thu hồi
+  await sA.setSharing(up2.remoteId, 'private');
+  assert.equal(await shared.sharedInfo(token), undefined);
+  await assert.rejects(openSharedBank(token, port(), shared), /thu hồi/);
+  assert.deepEqual(await pruneRevokedShared(gp, new SharingRepository(guest)), [opened.name]);
+  assert.equal(gp.banks.size, 0);
+  // bật lại → token mới khác token cũ
+  const t2 = (await sA.setSharing(up2.remoteId, 'link'))!;
+  assert.notEqual(t2, token);
+  assert.equal(await shared.sharedInfo(token), undefined);
+});
+
+test('Đồng bộ: người dùng B chỉ tải ngân hàng chung, không tải ngân hàng cá nhân của A; A tải lại được bản của mình đầy đủ đáp án', async () => {
+  const fake = createFakeSupabase();
+  fake.addUser('adm@x.vn', 'matkhau1', 'admin'); fake.addUser('a@x.vn', 'matkhau1'); fake.addUser('b@x.vn', 'matkhau1');
+  const mk = async (email: string) => { const { c } = mkCloud(fake); await c.signIn(email, 'matkhau1'); return c; };
+  const A = await mk('a@x.vn'), B = await mk('b@x.vn');
+  const l = mkLocal(4); l.meta.ownerId = A.getState().userId;
+  await uploadBank('b1', port([l]), new RemoteBankRepository(A));
+  const pb = port();
+  await syncFromCloud(pb, new RemoteBankRepository(B), false);
+  assert.equal(pb.banks.size, 0);
+  const pa2 = port();
+  const r = await syncFromCloud(pa2, new RemoteBankRepository(A), false);
+  assert.equal(r.downloaded, 1);
+  const got = [...pa2.banks.values()][0];
+  assert.equal(got.meta.ownerId, A.getState().userId);
+  assert.ok(!got.meta.locked && got.qs.every((q) => !q.locked));
 });

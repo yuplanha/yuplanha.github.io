@@ -8,7 +8,7 @@ import { classifyIncoming } from '../core/dedupe';
 import { appendSummary, planAppend, planReplace, ReplacePlan, TopicChoice, topicFromFileName } from '../core/bankops';
 import { uuid } from '../core/uuid';
 import { AppendPanel } from './AppendPanel';
-import { useRole, ADMIN_ONLY_MSG } from './role';
+import { usePerms, SIGNIN_MSG } from './role';
 import {
   BankMeta,
   ColumnMap,
@@ -52,7 +52,7 @@ type Stage =
   | { kind: 'ready' };
 
 export function ImportDialog({ file, banks, initial, onClose, onDone }: Props) {
-  const { isAdmin } = useRole();
+  const { canCreate: isAdmin } = usePerms();
   const [stage, setStage] = useState<Stage>({ kind: 'reading' });
   const [wb, setWb] = useState<WorkbookData | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
@@ -175,7 +175,7 @@ export function ImportDialog({ file, banks, initial, onClose, onDone }: Props) {
   const doSave = async () => {
     if (!result) return;
     if (!isAdmin) {
-      setSaveError(ADMIN_ONLY_MSG);
+      setSaveError(SIGNIN_MSG);
       return;
     }
     setSaving(true);
@@ -475,7 +475,7 @@ export function ImportDialog({ file, banks, initial, onClose, onDone }: Props) {
 
             <section className="panel">
               <h3>Nhập vào đâu?</h3>
-              {!isAdmin && <p className="callout warn small"><Icon name="lock" /> {ADMIN_ONLY_MSG}</p>}
+              {!isAdmin && <p className="callout warn small"><Icon name="lock" /> {SIGNIN_MSG}</p>}
               <div className="radio-group">
                 <label className="radio">
                   <input type="radio" name="mode" checked={mode === 'new'} onChange={() => setMode('new')} />
